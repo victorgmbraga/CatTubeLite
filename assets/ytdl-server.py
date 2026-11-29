@@ -665,6 +665,20 @@ def _url_expire_ts(url):
     return None
 
 
+def _is_hls(proto):
+    """HLS (m3u8) formats: mpv cannot open YouTube's VOD playlists inside an EDL (HTTP 400)."""
+    return str(proto or "").startswith("m3u8")
+
+
+def _without_vod_hls(entries, is_live):
+    """For VOD, keep only the direct (https) formats whenever there is any: like yt-dlp's own sort,
+    which never picks HLS for a VOD that has direct ones. Live streams keep HLS (their only form)."""
+    if is_live:
+        return entries
+    direct = [e for e in entries if not _is_hls(e["protocol"])]
+    return direct or entries
+
+
 def _codec_family(vcodec):
     if not vcodec or vcodec == "none":
         return ""
@@ -678,7 +692,7 @@ def _codec_family(vcodec):
 
 
 def _compact_videos(formats, is_live):
-    buckets = {}
+    entries = []
     for f in formats or ():
         url = f.get("url")
         if not _is_http_url(url):
@@ -711,9 +725,12 @@ def _compact_videos(formats, is_live):
             "available_at": int(avail) if avail else None,
             "_headers": f.get("http_headers") or {},
         }
-        fps_bucket = 30 if fps <= 30.5 else 60
-        is_muxed = acodec not in ("", "none")
-        key = (height, _codec_family(vcodec), hdr, fps_bucket, is_muxed)
+        entries.append(entry)
+    buckets = {}
+    for entry in _without_vod_hls(entries, is_live):
+        fps_bucket = 30 if entry["fps"] <= 30.5 else 60
+        is_muxed = entry["acodec"] not in ("", "none")
+        key = (entry["height"], _codec_family(entry["vcodec"]), entry["hdr"], fps_bucket, is_muxed)
         prev = buckets.get(key)
         if prev is None or entry["tbr"] > prev["tbr"]:
             buckets[key] = entry
@@ -729,8 +746,8 @@ def _compact_videos(formats, is_live):
     return ranked[:18]
 
 
-def _compact_audios(formats):
-    buckets = {}
+def _compact_audios(formats, is_live=False):
+    entries = []
     for f in formats or ():
         url = f.get("url")
         if not _is_http_url(url):
@@ -764,7 +781,12 @@ def _compact_audios(formats):
             "is_default": is_default,
             "protocol": f.get("protocol") or "",
             "available_at": int(avail) if avail else None,
+            "_key": key,
         }
+        entries.append(entry)
+    buckets = {}
+    for entry in _without_vod_hls(entries, is_live):
+        key = entry.pop("_key")
         prev = buckets.get(key)
         if prev is None or (entry["is_default"], entry["abr"]) > (prev["is_default"], prev["abr"]):
             buckets[key] = entry
@@ -837,6 +859,7 @@ def _has_adequate_formats(info, is_live):
         return any(_is_http_url(f.get("url")) and (f.get("vcodec") or "none") != "none" for f in fmts)
     return any(
         _is_http_url(f.get("url"))
+        and not _is_hls(f.get("protocol"))
         and (f.get("vcodec") or "none") != "none"
         and ((f.get("acodec") or "none") == "none" or (f.get("height") or 0) > 360)
         for f in fmts
@@ -938,7 +961,7 @@ def _resolve_video(video_id, sub_langs, is_live, state):
     videos = _compact_videos(info.get("formats"), actual_live)
     if not videos:
         raise ValueError("no playable video formats")
-    audios = _compact_audios(info.get("formats"))
+    audios = _compact_audios(info.get("formats"), actual_live)
     raw_headers = videos[0].pop("_headers", None) or info.get("http_headers") or {}
     for v in videos[1:]:
         v.pop("_headers", None)

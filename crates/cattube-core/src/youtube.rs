@@ -25,11 +25,16 @@ pub const CLIENT_NUMBER: &str = "7";
 pub const CLIENT_VERSION: &str = "7.20260101.00.00";
 /// The TV app's user agent (Cobalt, YouTube's TV browser).
 pub const USER_AGENT: &str = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold (unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)";
-/// Direct `player` fast-path client (`ANDROID_VR`): returns plain adaptive/muxed URLs without `n`/sig JS challenges.
-pub const ANDROID_VR_CLIENT_NAME: &str = "ANDROID_VR";
-pub const ANDROID_VR_CLIENT_NUMBER: &str = "28";
-pub const ANDROID_VR_CLIENT_VERSION: &str = "1.71.26";
-pub const ANDROID_VR_USER_AGENT: &str = "com.google.android.apps.youtube.vr.oculus/1.71.26 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip";
+/// Direct `player` fast-path client (`VISIONOS`, yt-dlp's JS-less default):
+/// plain adaptive URLs without `n`/sig JS challenges or a PO token. It needs a
+/// `visitorData` ([`visitor_body`]): without one YouTube answers
+/// `LOGIN_REQUIRED` ("confirm you're not a bot"). `ANDROID_VR`, used before,
+/// now gets streams that answer 403 past their first megabytes without a PO
+/// token.
+pub const FASTPATH_CLIENT_NAME: &str = "VISIONOS";
+pub const FASTPATH_CLIENT_NUMBER: &str = "101";
+pub const FASTPATH_CLIENT_VERSION: &str = "1.02";
+pub const FASTPATH_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
 
 // ------------------------------------------------------------------- model
 
@@ -808,16 +813,56 @@ pub fn next_body(ctx: &str, video_id: &str) -> Option<String> {
     })
 }
 
-/// Request body for InnerTube `player` using the `ANDROID_VR` client.
-pub fn player_body_android_vr(video_id: &str, hl: &str, gl: &str) -> Option<String> {
+/// The fast-path client's InnerTube `context`, with the `visitorData` when known.
+fn fastpath_context(hl: &str, gl: &str, visitor_data: &str) -> String {
+    let visitor = if is_visitor_data(visitor_data) {
+        format!(",\"visitorData\":{}", json_string(visitor_data))
+    } else {
+        String::new()
+    };
+    format!(
+        "{{\"client\":{{\"clientName\":\"{FASTPATH_CLIENT_NAME}\",\"clientVersion\":\"{FASTPATH_CLIENT_VERSION}\",\"deviceMake\":\"Apple\",\"deviceModel\":\"RealityDevice17,1\",\"osName\":\"visionOS\",\"osVersion\":\"26.5.23O471\",\"hl\":{},\"gl\":{}{visitor}}}}}",
+        json_string(hl),
+        json_string(gl)
+    )
+}
+
+/// Request body for InnerTube `player` using the fast-path client.
+pub fn player_body_fastpath(
+    video_id: &str,
+    hl: &str,
+    gl: &str,
+    visitor_data: &str,
+) -> Option<String> {
     is_video_id(video_id).then(|| {
         format!(
-            "{{\"context\":{{\"client\":{{\"clientName\":\"{ANDROID_VR_CLIENT_NAME}\",\"clientVersion\":\"{ANDROID_VR_CLIENT_VERSION}\",\"deviceMake\":\"Oculus\",\"deviceModel\":\"Quest 3\",\"osName\":\"Android\",\"osVersion\":\"12L\",\"androidSdkVersion\":32,\"hl\":{},\"gl\":{}}}}},\"videoId\":{},\"contentCheckOk\":true,\"racyCheckOk\":true}}",
-            json_string(hl),
-            json_string(gl),
+            "{{\"context\":{},\"videoId\":{},\"contentCheckOk\":true,\"racyCheckOk\":true}}",
+            fastpath_context(hl, gl, visitor_data),
             json_string(video_id)
         )
     })
+}
+
+/// Request body for InnerTube `visitor_id` (a new `visitorData`) with the fast-path client.
+pub fn visitor_body(hl: &str, gl: &str) -> String {
+    format!("{{\"context\":{}}}", fastpath_context(hl, gl, ""))
+}
+
+/// A `visitorData` as YouTube hands them out (URL-safe base64, sometimes %-escaped).
+pub fn is_visitor_data(s: &str) -> bool {
+    (8..=512).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'%' | b'='))
+}
+
+/// The `visitorData` in an InnerTube answer (`responseContext.visitorData`).
+pub fn parse_visitor_data(body: &str) -> Option<String> {
+    crate::mpv::parse_json(body.trim())?
+        .get("responseContext")?
+        .get("visitorData")?
+        .as_str()
+        .filter(|v| is_visitor_data(v))
+        .map(str::to_string)
 }
 
 /// Search suggestions while typing.
@@ -1139,12 +1184,43 @@ mod tests {
         assert_eq!(browse_body(&ctx, "a\"b"), None);
         assert!(search_body(&ctx, "  cats \"x\" ").contains(r#""query":"cats \"x\"""#));
         assert_eq!(next_body(&ctx, "short"), None);
-        assert_eq!(player_body_android_vr("bad", "en", "US"), None);
-        let vr = player_body_android_vr("WhWc3b3KhnY", "pt", "BR").unwrap();
-        assert!(vr.contains(r#""clientName":"ANDROID_VR""#));
-        assert!(vr.contains(r#""clientVersion":"1.71.26""#));
-        assert!(vr.contains(r#""hl":"pt","gl":"BR""#));
-        assert!(vr.contains(r#""videoId":"WhWc3b3KhnY""#));
+        assert_eq!(player_body_fastpath("bad", "en", "US", ""), None);
+        let fp = player_body_fastpath("WhWc3b3KhnY", "pt", "BR", "").unwrap();
+        assert!(fp.contains(r#""clientName":"VISIONOS""#));
+        assert!(fp.contains(r#""clientVersion":"1.02""#));
+        assert!(fp.contains(r#""hl":"pt","gl":"BR"}"#), "{fp}");
+        assert!(fp.contains(r#""videoId":"WhWc3b3KhnY""#));
+        assert!(!fp.contains("visitorData"));
+        let with_visitor =
+            player_body_fastpath("WhWc3b3KhnY", "pt", "BR", "Cgt4eXpBQkNfLTEyMw%3D%3D").unwrap();
+        assert!(
+            with_visitor.contains(r#""gl":"BR","visitorData":"Cgt4eXpBQkNfLTEyMw%3D%3D"}"#),
+            "{with_visitor}"
+        );
+        assert!(crate::mpv::parse_json(&with_visitor).is_some());
+        // a malformed visitorData never reaches the request
+        let bad = player_body_fastpath("WhWc3b3KhnY", "pt", "BR", "x\"},\"y\":\"").unwrap();
+        assert!(!bad.contains("visitorData"));
+        let vb = visitor_body("pt", "BR");
+        assert!(vb.starts_with(r#"{"context":{"client":{"clientName":"VISIONOS""#));
+        assert!(crate::mpv::parse_json(&vb).is_some());
+    }
+
+    #[test]
+    fn visitor_data_parse_and_validate() {
+        assert_eq!(
+            parse_visitor_data(r#"{"responseContext":{"visitorData":"CgtBQkNEX2VmZy0xMg%3D%3D"}}"#)
+                .as_deref(),
+            Some("CgtBQkNEX2VmZy0xMg%3D%3D")
+        );
+        assert_eq!(parse_visitor_data(r#"{"responseContext":{}}"#), None);
+        assert_eq!(
+            parse_visitor_data(r#"{"responseContext":{"visitorData":"a b"}}"#),
+            None
+        );
+        assert_eq!(parse_visitor_data("not json"), None);
+        assert!(!is_visitor_data("short"));
+        assert!(is_visitor_data("Cgt4eXpBQkNfLTEyMw%3D%3D"));
     }
 
     #[test]

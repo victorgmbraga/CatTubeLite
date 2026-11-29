@@ -67,14 +67,14 @@ static PLAIN_AGENT: std::sync::LazyLock<ureq::Agent> = std::sync::LazyLock::new(
         .build()
 });
 
-/// Dedicated fast-path pool with short connect/read timeouts for InnerTube
-/// `ANDROID_VR` `/player` calls and CDN `Range: bytes=0-0` probes.
+/// Dedicated fast-path pool with short connect/read timeouts for the InnerTube
+/// fast-path client's `/visitor_id` and `/player` calls and the CDN `Range` probes.
 static FASTPATH_AGENT: std::sync::LazyLock<ureq::Agent> = std::sync::LazyLock::new(|| {
     ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(3))
         .timeout_read(Duration::from_secs(6))
         .max_idle_connections_per_host(4)
-        .user_agent(yt::ANDROID_VR_USER_AGENT)
+        .user_agent(yt::FASTPATH_USER_AGENT)
         .build()
 });
 
@@ -831,7 +831,7 @@ pub fn resolve_via_server(
     resolve_via_socket(&player::ytdl_server_socket(), video_id, sub_langs, is_live)
 }
 
-/// Whether the direct InnerTube `ANDROID_VR` fast-path is enabled.
+/// Whether the direct InnerTube fast-path (the `VISIONOS` client) is enabled.
 /// `CATTUBE_FASTPATH=0` disables it.
 pub fn fastpath_enabled() -> bool {
     !std::env::var("CATTUBE_FASTPATH").is_ok_and(|v| v == "0")
@@ -895,8 +895,64 @@ fn record_fastpath_failure() {
         .record_failure_at(Instant::now());
 }
 
+/// The fast-path client's `visitorData`: without one YouTube answers
+/// `LOGIN_REQUIRED` ("confirm you're not a bot"). Asked once, kept for the
+/// session, asked again after a refusal.
+static FASTPATH_VISITOR: Mutex<Option<String>> = Mutex::new(None);
+
+fn fastpath_post(endpoint: &str, body: &str, visitor: &str) -> Result<String, String> {
+    let mut req = FASTPATH_AGENT
+        .post(&yt::endpoint_url(endpoint))
+        .set("Content-Type", "application/json")
+        .set("X-YouTube-Client-Name", yt::FASTPATH_CLIENT_NUMBER)
+        .set("X-YouTube-Client-Version", yt::FASTPATH_CLIENT_VERSION);
+    if !visitor.is_empty() {
+        req = req.set("X-Goog-Visitor-Id", visitor);
+    }
+    read_response_text(req.send_string(body))
+}
+
+fn fastpath_visitor(hl: &str, gl: &str) -> Result<String, String> {
+    if let Some(v) = FASTPATH_VISITOR
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+    {
+        return Ok(v);
+    }
+    let text = fastpath_post("visitor_id", &yt::visitor_body(hl, gl), "")?;
+    let v = yt::parse_visitor_data(&text)
+        .ok_or_else(|| "InnerTube fast-path got no visitorData".to_string())?;
+    *FASTPATH_VISITOR.lock().unwrap_or_else(|e| e.into_inner()) = Some(v.clone());
+    Ok(v)
+}
+
+/// Ask for the fast path's `visitorData` while the app opens, so the first
+/// video does not wait for it.
+pub fn warm_fastpath(hl: String, gl: String) {
+    if !fastpath_enabled() {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("cattube-visitor".into())
+        .spawn(move || {
+            let _ = fastpath_visitor(&hl, &gl);
+        });
+}
+
+/// Where a stream is probed: its middle (`clen`, the length, is in the URL).
+/// Streams that want a PO token serve their first megabytes and refuse the
+/// rest with 403, so a probe at the start passes and playback breaks later.
+fn probe_offset(url: &str) -> u64 {
+    url.split(['?', '&'])
+        .find_map(|kv| kv.strip_prefix("clen="))
+        .and_then(|v| v.parse::<u64>().ok())
+        .map_or(0, |len| len / 2)
+}
+
 fn probe_stream_url_with(agent: &ureq::Agent, url: &str, user_agent: &str) -> bool {
-    let mut req = agent.get(url).set("Range", "bytes=0-0");
+    let at = probe_offset(url);
+    let mut req = agent.get(url).set("Range", &format!("bytes={at}-{at}"));
     if !user_agent.is_empty() {
         req = req.set("User-Agent", user_agent);
     }
@@ -957,15 +1013,16 @@ fn resolve_via_innertube(p: &ResolveParams) -> Result<ResolvedStream, String> {
     if !fastpath_circuit_allows() {
         return Err("InnerTube fast-path circuit open".into());
     }
-    let body = yt::player_body_android_vr(&p.video_id, &p.hl, &p.gl)
+    let visitor = match fastpath_visitor(&p.hl, &p.gl) {
+        Ok(v) => v,
+        Err(e) => {
+            record_fastpath_failure();
+            return Err(e);
+        }
+    };
+    let body = yt::player_body_fastpath(&p.video_id, &p.hl, &p.gl, &visitor)
         .ok_or_else(|| "Invalid video ID".to_string())?;
-    let reply = FASTPATH_AGENT
-        .post(&yt::endpoint_url("player"))
-        .set("Content-Type", "application/json")
-        .set("X-YouTube-Client-Name", yt::ANDROID_VR_CLIENT_NUMBER)
-        .set("X-YouTube-Client-Version", yt::ANDROID_VR_CLIENT_VERSION)
-        .send_string(&body);
-    let text = match read_response_text(reply) {
+    let text = match fastpath_post("player", &body, &visitor) {
         Ok(t) => t,
         Err(e) => {
             record_fastpath_failure();
@@ -973,6 +1030,10 @@ fn resolve_via_innertube(p: &ResolveParams) -> Result<ResolvedStream, String> {
         }
     };
     let Some(resolved) = stream::parse_innertube_player(&text, &p.video_id, &p.sub_langs) else {
+        if text.contains("\"LOGIN_REQUIRED\"") {
+            // the visitorData was refused: the next video asks for a new one
+            *FASTPATH_VISITOR.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
         record_fastpath_failure();
         return Err("InnerTube fast-path response incomplete".into());
     };
@@ -981,7 +1042,19 @@ fn resolve_via_innertube(p: &ResolveParams) -> Result<ResolvedStream, String> {
         record_fastpath_failure();
         return Err("InnerTube fast-path had no selectable stream".into());
     };
-    if !probe_stream_url(&sel.video_url, &resolved.user_agent) {
+    // Video and audio both: either can be the one YouTube refuses.
+    let (video_ok, audio_ok) = std::thread::scope(|sc| {
+        let audio = sc.spawn(|| {
+            sel.audio_url
+                .as_deref()
+                .is_none_or(|a| probe_stream_url(a, &resolved.user_agent))
+        });
+        (
+            probe_stream_url(&sel.video_url, &resolved.user_agent),
+            audio.join().unwrap_or(false),
+        )
+    });
+    if !(video_ok && audio_ok) {
         record_fastpath_failure();
         return Err("InnerTube stream URL probe failed".into());
     }
@@ -998,9 +1071,13 @@ fn resolve_stream(p: &ResolveParams) -> Result<ResolvedStream, String> {
     resolve_via_server(&p.video_id, &p.sub_langs, p.is_live)
 }
 
+/// Lives go to ytdl_hook from the start: YouTube serves them as separate
+/// video and audio HLS playlists, which the direct path cannot pair (it
+/// played them silent, at any height).
 fn can_direct_resolve(is_live: bool) -> bool {
-    direct_extract_enabled()
-        && (resident_socket_up() || (!is_live && fastpath_enabled() && fastpath_circuit_allows()))
+    !is_live
+        && direct_extract_enabled()
+        && (resident_socket_up() || (fastpath_enabled() && fastpath_circuit_allows()))
 }
 
 /// Capture the actual player before replacing or closing it, not its last poll.
@@ -2319,10 +2396,10 @@ fn load_resolved_or_fallback(
         }
     }
 
-    // Fallback: let mpv's ytdl_hook resolve watch_url directly.
+    // Fallback: let mpv's ytdl_hook resolve watch_url directly. The hook is
+    // loaded with the player (ytdl stays on), so it is ready for this load.
     chapter_file.replace(None);
     let _ = conn.command(&[Arg::Str("set_property"), Arg::Str("ytdl"), Arg::Str("yes")]);
-    let _ = conn.command(&[Arg::Str("set_property"), Arg::Str("idle"), Arg::Str("no")]);
     let _ = conn.command(&[
         Arg::Str("set_property"),
         Arg::Str("ytdl-format"),
@@ -2355,6 +2432,11 @@ fn load_resolved_or_fallback(
     conn.clear_observed("metadata/by-key/ytdl_is_live");
     conn.clear_observed("user-data/cattube/loaded");
     loadfile_replace(conn, &cur.watch_url(), &opts);
+    // Only now, with a file queued: an idle mpv (the direct load failed)
+    // told idle=no with nothing to play quits on the spot, and the fallback
+    // never ran. From here mpv closes when this video ends or fails, as the
+    // app expects.
+    let _ = conn.command(&[Arg::Str("set_property"), Arg::Str("idle"), Arg::Str("no")]);
     let _ = conn.command(&[Arg::Str("set_property"), Arg::Str("pause"), Arg::Str("no")]);
     if !wait_for_video(conn, player, &cur.id) {
         return Err(());
@@ -3631,7 +3713,7 @@ mod player_tests {
         assert!(load[1].contains("https://cdn.example/v.mp4"));
         assert!(load[1].contains("https://cdn.example/a.webm"));
         let opts = load.last().unwrap();
-        assert!(opts.contains("ytdl=no"));
+        assert!(!opts.contains("ytdl"));
         assert!(opts.contains("start=42.500"));
         assert!(
             cmds.iter()
@@ -3744,15 +3826,46 @@ mod player_tests {
             cmds.iter()
                 .any(|c| c.as_slice() == ["set_property", "ytdl", "yes"])
         );
-        assert!(
-            cmds.iter()
-                .any(|c| c.as_slice() == ["set_property", "idle", "no"])
-        );
-        let load = cmds
+        let idle_no = cmds
             .iter()
-            .find(|c| c.first().map(String::as_str) == Some("loadfile"))
+            .position(|c| c.as_slice() == ["set_property", "idle", "no"])
             .unwrap();
-        assert_eq!(load[1], "https://www.youtube.com/watch?v=WhWc3b3KhnY");
+        let load_at = cmds
+            .iter()
+            .position(|c| c.first().map(String::as_str) == Some("loadfile"))
+            .unwrap();
+        assert_eq!(
+            cmds[load_at][1],
+            "https://www.youtube.com/watch?v=WhWc3b3KhnY"
+        );
+        // idle=no before the loadfile made the idle mpv quit at once
+        assert!(load_at < idle_no, "{cmds:?}");
+    }
+
+    #[test]
+    fn probe_offset_is_the_middle_of_the_stream() {
+        assert_eq!(
+            probe_offset(
+                "https://r1.googlevideo.com/videoplayback?expire=1&itag=136&clen=15458041&dur=220.8"
+            ),
+            7729020
+        );
+        assert_eq!(
+            probe_offset("https://r1.googlevideo.com/videoplayback?clen=9"),
+            4
+        );
+        assert_eq!(
+            probe_offset("https://r1.googlevideo.com/videoplayback?itag=136"),
+            0
+        );
+        assert_eq!(
+            probe_offset("https://r1.googlevideo.com/videoplayback?clen=x"),
+            0
+        );
+        assert_eq!(
+            probe_offset("https://r1.googlevideo.com/videoplayback?xclen=8"),
+            0
+        );
     }
 
     #[test]

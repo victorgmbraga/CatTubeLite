@@ -90,6 +90,31 @@ def make_fake_ytdlp(root):
 
 
 class YtdlServerTests(unittest.TestCase):
+    def test_compact_formats_skip_hls_for_vod_but_keep_it_for_live(self):
+        mod = load_server_module()
+        hls = "https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/232/playlist/index.m3u8"
+        formats = [
+            # the HLS 720p variant reports a higher tbr than the direct one: it used to win its bucket
+            {"url": hls, "height": 720, "fps": 30, "vcodec": "avc1.4D401F", "acodec": "none", "protocol": "m3u8_native", "tbr": 2600, "format_id": "232"},
+            {"url": "https://rr1.googlevideo.com/videoplayback?itag=136", "height": 720, "fps": 30, "vcodec": "avc1.4D401F", "acodec": "none", "protocol": "https", "tbr": 1100, "format_id": "136"},
+            {"url": "https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/270/index.m3u8", "height": 1080, "fps": 30, "vcodec": "avc1.640028", "acodec": "none", "protocol": "m3u8_native", "tbr": 4000, "format_id": "270"},
+            {"url": "https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/234/index.m3u8", "vcodec": "none", "acodec": "mp4a.40.2", "abr": 192, "protocol": "m3u8_native", "format_note": "Default"},
+            {"url": "https://rr1.googlevideo.com/videoplayback?itag=140", "vcodec": "none", "acodec": "mp4a.40.2", "abr": 129, "protocol": "https", "format_note": "Default"},
+        ]
+        videos = mod._compact_videos(formats, False)
+        self.assertEqual([v["format_id"] for v in videos], ["136"])
+        audios = mod._compact_audios(formats, False)
+        self.assertEqual([a["protocol"] for a in audios], ["https"])
+        self.assertNotIn("_key", audios[0])
+        # a VOD with only HLS keeps it (the player then falls back to ytdl_hook if it fails)
+        only_hls = [f for f in formats if f["protocol"] != "https"]
+        self.assertEqual({v["format_id"] for v in mod._compact_videos(only_hls, False)}, {"232", "270"})
+        # live streams keep HLS
+        self.assertEqual({v["format_id"] for v in mod._compact_videos(formats, True)}, {"232", "270"})
+        # without direct HD formats the fast extraction is not enough: retry the full one
+        self.assertFalse(mod._has_adequate_formats({"formats": only_hls[:2]}, False))
+        self.assertTrue(mod._has_adequate_formats({"formats": formats}, False))
+
     def test_serve_stream_mode_and_clean_stdin_eof_shutdown(self):
         with tempfile.TemporaryDirectory() as tmp:
             ytdlp_dir = os.path.join(tmp, "yt-dlp.d")

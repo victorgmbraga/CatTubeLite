@@ -153,6 +153,9 @@ impl App {
         let ytdl_server = (!quit_after_play)
             .then(|| yt::start_ytdl_server(&data, None))
             .flatten();
+        if !quit_after_play {
+            yt::warm_fastpath(prefs.language.key().to_string(), prefs.region.clone());
+        }
         let ctx = Ctx {
             sponsorblock: prefs.sponsorblock,
             playing: false,
