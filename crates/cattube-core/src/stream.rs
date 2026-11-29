@@ -379,7 +379,7 @@ fn parse_description_chapters(desc: &str) -> Vec<Chapter> {
     }
 }
 
-/// Parse an InnerTube `ANDROID_VR` `/player` response directly into a
+/// Parse an InnerTube fast-path (`VISIONOS`) `/player` response directly into a
 /// [`ResolvedStream`]. Returns `None` if the video is live, unavailable, uses
 /// `signatureCipher`/`cipher`, or lacks adaptive HD + audio streams.
 pub fn parse_innertube_player(
@@ -549,7 +549,7 @@ pub fn parse_innertube_player(
         title,
         is_live: false,
         duration,
-        user_agent: crate::youtube::ANDROID_VR_USER_AGENT.to_string(),
+        user_agent: crate::youtube::FASTPATH_USER_AGENT.to_string(),
         headers: Vec::new(),
         videos,
         audios,
@@ -571,14 +571,20 @@ fn is_av1(vcodec: &str) -> bool {
     vcodec.starts_with("av01")
 }
 
+/// HLS (m3u8): YouTube's VOD playlists do not open inside an EDL (HTTP 400).
+fn is_hls(protocol: &str) -> bool {
+    protocol.starts_with("m3u8")
+}
+
 fn is_muxed(v: &VideoFormat) -> bool {
     !v.acodec.is_empty() && v.acodec != "none"
 }
 
 fn best_audio_for(audios: &[AudioFormat]) -> Option<&AudioFormat> {
     audios.iter().max_by(|a, b| {
-        a.is_default
-            .cmp(&b.is_default)
+        u8::from(!is_hls(&a.protocol))
+            .cmp(&u8::from(!is_hls(&b.protocol)))
+            .then_with(|| a.is_default.cmp(&b.is_default))
             .then_with(|| {
                 let pa = audio_codec_rank(&a.acodec);
                 let pb = audio_codec_rank(&b.acodec);
@@ -619,11 +625,16 @@ where
             // For live streams, prefer already-muxed streams (e.g., HLS) so audio stays synchronized.
             let live_mux_a = u8::from(is_live && is_muxed(a));
             let live_mux_b = u8::from(is_live && is_muxed(b));
+            // For VOD, direct (https) streams over HLS, at any height: yt-dlp's
+            // own order, and an HLS playlist does not open inside the EDL.
+            let vod_direct_a = u8::from(!is_live && !is_hls(&a.protocol));
+            let vod_direct_b = u8::from(!is_live && !is_hls(&b.protocol));
             // For VOD with separate audio, prefer video-only adaptive streams over legacy muxed streams.
             let vod_sep_a = u8::from(!is_live && has_audio && !is_muxed(a));
             let vod_sep_b = u8::from(!is_live && has_audio && !is_muxed(b));
             live_mux_a
                 .cmp(&live_mux_b)
+                .then_with(|| vod_direct_a.cmp(&vod_direct_b))
                 .then_with(|| vod_sep_a.cmp(&vod_sep_b))
                 .then_with(|| a.height.cmp(&b.height))
                 .then_with(|| {
@@ -881,6 +892,12 @@ pub fn select_stream(
 
     let video = chosen?;
     let muxed = is_muxed(video);
+    // A video-only stream with no audio to pair would play silent (YouTube's
+    // live HLS now comes as separate video and audio playlists): None leaves
+    // it to ytdl_hook, which pairs them.
+    if !muxed && (resolved.is_live || primary_audio.is_none()) {
+        return None;
+    }
     let audio = if resolved.is_live || muxed {
         None
     } else {
@@ -979,8 +996,15 @@ pub fn ffmetadata_chapters(chapters: &[Chapter], duration: Option<f64>) -> Strin
     out
 }
 
+/// The request headers a resolved stream may carry to mpv (what mpv's
+/// `ytdl_hook` passes on, and `Origin`).
+const PASSED_HEADERS: [&str; 4] = ["Cookie", "Referer", "X-Forwarded-For", "Origin"];
+
 /// Build per-file options for `mpv` `loadfile` when loading a resolved stream
-/// directly (`ytdl=no`).
+/// directly. No per-file `ytdl=no`: turning `ytdl` off unloads mpv's
+/// `ytdl_hook` and turning it back on reloads it asynchronously, racing the
+/// next `loadfile`. The hook skips these URLs by itself: an `edl://` is not
+/// http, and googlevideo URLs are in its `exclude` (see `mpv_argv_idle`).
 pub fn loadfile_options(
     start: f64,
     is_live: bool,
@@ -989,7 +1013,7 @@ pub fn loadfile_options(
     chapters_file: Option<&str>,
     headers: &[(String, String)],
 ) -> String {
-    let mut opts = vec!["ytdl=no".to_string()];
+    let mut opts: Vec<String> = Vec::new();
     if !is_live && start.is_finite() && start > 0.0 {
         opts.push(format!("start={start:.3}"));
     }
@@ -1004,13 +1028,18 @@ pub fn loadfile_options(
     {
         opts.push(format!("chapters-file={}", option_value(cf)));
     }
+    // Only the headers mpv's ytdl_hook passes on (plus Origin), never
+    // yt-dlp's generic browser ones (Accept, Accept-Language, Sec-Fetch-Mode).
+    // http-header-fields is a comma-separated list: "Accept: text/html,
+    // application/xhtml+xml,..." became several broken header lines, and
+    // googlevideo answered every stream with HTTP 400. A value with a comma
+    // (or a backslash, mpv's list escape) cannot travel safely: it is left out.
     let extra_headers: Vec<String> = headers
         .iter()
         .filter(|(k, v)| {
-            !k.eq_ignore_ascii_case("user-agent")
-                && !k.is_empty()
+            PASSED_HEADERS.iter().any(|h| k.eq_ignore_ascii_case(h))
                 && !v.is_empty()
-                && !k.chars().any(char::is_control)
+                && !v.contains([',', '\\'])
                 && !v.chars().any(char::is_control)
         })
         .map(|(k, v)| format!("{k}: {v}"))
@@ -1240,6 +1269,54 @@ mod tests {
     }
 
     #[test]
+    fn select_stream_never_picks_a_silent_video_only_stream() {
+        // live HLS as YouTube serves it now: video-only playlists, audio apart
+        let mut live = sample_resolved(true);
+        live.videos = [(1080, "270"), (720, "232")]
+            .into_iter()
+            .map(|(height, id)| VideoFormat {
+                url: format!(
+                    "https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/{id}"
+                ),
+                height,
+                fps: 30.0,
+                vcodec: "avc1.4D401F".into(),
+                acodec: "none".into(),
+                hdr: false,
+                protocol: "m3u8_native".into(),
+                tbr: 2000.0,
+                format_id: id.into(),
+                available_at: None,
+            })
+            .collect();
+        assert_eq!(select_stream(&live, 720, Codec::Avc, false, true), None);
+        // a VOD without any audio format, likewise
+        let mut vod = sample_resolved(false);
+        vod.videos.retain(|v| !is_muxed(v));
+        vod.audios.clear();
+        assert!(!vod.videos.is_empty());
+        assert_eq!(select_stream(&vod, 720, Codec::Avc, false, true), None);
+    }
+
+    #[test]
+    fn select_stream_prefers_direct_over_hls_for_vod() {
+        let mut vod = sample_resolved(false);
+        let mut hls = vod.videos[0].clone();
+        hls.url = "https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/232".into();
+        hls.protocol = "m3u8_native".into();
+        hls.height = 720;
+        hls.tbr = 99_999.0;
+        hls.acodec = "none".into();
+        vod.videos.push(hls);
+        let picked = select_stream(&vod, 1080, Codec::Avc, false, true).unwrap();
+        assert!(
+            !picked.video_url.contains("hls_playlist"),
+            "{}",
+            picked.video_url
+        );
+    }
+
+    #[test]
     fn edl_ffmetadata_and_loadfile_options_quote_special_characters() {
         let v = "https://cdn.example/videoplayback?a=1,2;3%20x";
         let a = "https://cdn.example/audio?b=4;5";
@@ -1282,16 +1359,37 @@ mod tests {
                 ("Origin".into(), "https://www.youtube.com".into()),
             ],
         );
-        assert!(opts.contains("ytdl=no"));
-        assert!(opts.contains("start=42.500"));
+        assert!(!opts.contains("ytdl"));
+        assert!(opts.starts_with("start=42.500,"));
         assert!(opts.contains("force-media-title=%11%My, Title=1"));
         assert!(opts.contains("user-agent=%6%UA/1.0"));
         assert!(opts.contains("chapters-file=%16%/tmp/ch,1.ffmeta"));
         assert!(opts.contains("http-header-fields=%31%Origin: https://www.youtube.com"));
         assert!(!opts.contains("Ignored"));
 
+        // yt-dlp's browser headers never reach mpv: their commas split
+        // http-header-fields into broken lines (googlevideo: HTTP 400)
+        let ytdlp_headers = [
+            (
+                "Accept".to_string(),
+                "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8".to_string(),
+            ),
+            ("Accept-Language".to_string(), "en-us,en;q=0.5".to_string()),
+            ("Sec-Fetch-Mode".to_string(), "navigate".to_string()),
+            (
+                "Referer".to_string(),
+                "https://www.youtube.com/".to_string(),
+            ),
+            ("Cookie".to_string(), "a=1, b=2".to_string()),
+        ];
+        let opts = loadfile_options(0.0, false, "", "UA", None, &ytdlp_headers);
+        assert_eq!(
+            opts,
+            "user-agent=%2%UA,http-header-fields=%33%Referer: https://www.youtube.com/"
+        );
+
         let live_opts = loadfile_options(42.5, true, "", "", None, &[]);
-        assert_eq!(live_opts, "ytdl=no");
+        assert_eq!(live_opts, "");
     }
 
     #[test]
@@ -1358,7 +1456,7 @@ mod tests {
         assert_eq!(parsed.source, StreamSource::Innertube);
         assert_eq!(parsed.title, "VR Video");
         assert_eq!(parsed.duration, Some(320.0));
-        assert_eq!(parsed.user_agent, crate::youtube::ANDROID_VR_USER_AGENT);
+        assert_eq!(parsed.user_agent, crate::youtube::FASTPATH_USER_AGENT);
         assert_eq!(parsed.videos.len(), 3);
         assert!(parsed.videos[1].hdr);
         assert_eq!(parsed.audios.len(), 1);

@@ -95,6 +95,11 @@ pub fn yt_dlp_launcher_script(data: &Path) -> String {
     )
 }
 
+/// `ytdl_hook`'s `exclude` (a Lua pattern on the URL after `https://`):
+/// YouTube's CDN, whose URLs are already streams. It must not start with `%`
+/// (mpv would read that as a length prefix in `--script-opts`).
+pub const YTDL_HOOK_EXCLUDE: &str = "googlevideo%.com/";
+
 /// Set for mpv while the resident yt-dlp runs: CatTube binary, server script, and socket.
 pub const YTDL_BIN_ENV: &str = "CATTUBE_YTDL_BIN";
 pub const YTDL_SERVER_ENV: &str = "CATTUBE_YTDL_SERVER";
@@ -644,9 +649,6 @@ fn mpv_argv_inner(
     .iter()
     .map(|s| s.to_string())
     .collect();
-    if idle_direct {
-        v.push("--ytdl=no".into());
-    }
     if o.low_power {
         v.extend(
             [
@@ -687,6 +689,10 @@ fn mpv_argv_inner(
     let mut opts = vec![
         format!("ytdl_hook-ytdl_path={}", yt_dlp_runner(data).display()),
         "ytdl_hook-try_ytdl_first=yes".to_string(),
+        // Streams CatTube resolved itself are loaded as they are: the hook,
+        // loaded from the start (a fallback to it must not wait for it to
+        // load), leaves YouTube's CDN alone. An edl:// is not http anyway.
+        format!("ytdl_hook-exclude={YTDL_HOOK_EXCLUDE}"),
     ];
     if accent.len() == 6 {
         opts.push(format!("cattube_osd-accent={accent}"));
@@ -1339,7 +1345,7 @@ mod tests {
         assert!(v.contains(&"--resume-playback=no".to_string()));
         assert!(v.contains(&"--speed=1".to_string()));
         assert!(v.contains(&"--force-media-title=Spring".to_string()));
-        assert!(v.contains(&"--script-opts=ytdl_hook-ytdl_path=/d/yt-dlp,ytdl_hook-try_ytdl_first=yes,cattube_osd-accent=7c6cf0,cattube_osd-position_dir=/d/positions".to_string()));
+        assert!(v.contains(&"--script-opts=ytdl_hook-ytdl_path=/d/yt-dlp,ytdl_hook-try_ytdl_first=yes,ytdl_hook-exclude=googlevideo%.com/,cattube_osd-accent=7c6cf0,cattube_osd-position_dir=/d/positions".to_string()));
         assert!(v.contains(&"--ytdl-raw-options=js-runtimes=deno:/d/deno,sub-langs=\"en,en-(?-i:[A-Z]).*,en-orig\",write-subs=,write-auto-subs=,extractor-args=\"youtube:skip=translated_subs\"".to_string()));
         assert!(v.contains(&"--sid=no".to_string()));
         assert!(v.contains(&"--demuxer-max-bytes=256MiB".to_string()));
@@ -1386,7 +1392,11 @@ mod tests {
             None,
         );
         assert!(idle.contains(&"--idle=yes".to_string()));
-        assert!(idle.contains(&"--ytdl=no".to_string()));
+        // ytdl_hook loads with the player, so a fallback to it never races its
+        // loading; it leaves the CDN URLs CatTube resolved itself alone.
+        assert!(!idle.iter().any(|a| a.starts_with("--ytdl=")));
+        assert!(idle.iter().any(|a| a.starts_with("--script-opts=")
+            && a.contains(",ytdl_hook-exclude=googlevideo%.com/,")));
         assert!(
             idle.iter()
                 .any(|a| a.contains("cattube_osd-video_id=WhWc3b3KhnY"))
