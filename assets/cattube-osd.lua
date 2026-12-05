@@ -45,7 +45,7 @@ local options = require "mp.options"
 local assdraw = require "mp.assdraw"
 local utils = require "mp.utils"
 
-local opts = { accent = "7c6cf0", subs = "", hide = "no", position_dir = "", low_power = false, stats = false, video_id = "", is_live = false }
+local opts = { accent = "7c6cf0", subs = "", hide = "no", position_dir = "", low_power = false, stats = false, video_id = "", is_live = false, max_height = 0 }
 options.read_options(opts, "cattube_osd")
 
 -- The player owns its last position. Watcher/network delays cannot lose it.
@@ -484,6 +484,16 @@ end
 -- The highest qualities offered; a quality change reloads the
 -- video where it is (CatTube does that).
 local QUALITIES = { { "Best", 0 }, { "4K", 2160 }, { "1440p", 1440 }, { "1080p", 1080 }, { "720p", 720 }, { "480p", 480 } }
+-- A build limited to a highest resolution (CATTUBE_MAX_HEIGHT, passed as
+-- --script-opts=cattube_osd-max_height=1080) offers it and those below.
+if opts.max_height > 0 then
+    local cap = opts.max_height
+    local capped = { { cap == 4320 and "8K" or cap == 2160 and "4K" or (tostring(cap) .. "p"), cap } }
+    for _, q in ipairs(QUALITIES) do
+        if q[2] > 0 and q[2] < cap then capped[#capped + 1] = q end
+    end
+    QUALITIES = capped
+end
 
 -- What YouTube would call the picture playing: by its width for wide
 -- pictures (2048x858 is 1080p), by the width for upright ones too.

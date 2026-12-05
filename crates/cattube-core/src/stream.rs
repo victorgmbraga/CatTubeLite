@@ -560,11 +560,7 @@ pub fn parse_innertube_player(
 }
 
 fn codec_matches(vcodec: &str, codec: Codec) -> bool {
-    match codec {
-        Codec::Av1 => vcodec.starts_with("av01"),
-        Codec::Vp9 => vcodec.starts_with("vp09") || vcodec == "vp9",
-        Codec::Avc => vcodec.starts_with("avc1"),
-    }
+    codec.matches(vcodec)
 }
 
 fn is_av1(vcodec: &str) -> bool {
@@ -649,6 +645,7 @@ where
 
 /// Select the best matching video + audio pair for the active playback preferences,
 /// following the same quality/codec/low-power rules as [`crate::player::format_string`].
+/// Streams outside the build's limits ([`crate::player::LIMITS`]) are never chosen.
 pub fn select_stream(
     resolved: &ResolvedStream,
     max_height: u32,
@@ -656,7 +653,37 @@ pub fn select_stream(
     hdr: bool,
     low_power: bool,
 ) -> Option<SelectedPlayback> {
-    if resolved.videos.is_empty() {
+    select_stream_in(
+        crate::player::LIMITS,
+        resolved,
+        max_height,
+        codec,
+        hdr,
+        low_power,
+    )
+}
+
+fn select_stream_in(
+    limits: crate::player::BuildLimits,
+    resolved: &ResolvedStream,
+    max_height: u32,
+    codec: Codec,
+    hdr: bool,
+    low_power: bool,
+) -> Option<SelectedPlayback> {
+    let max_height = limits.clamp_height(max_height);
+    let codec = limits.allowed_codec(codec);
+    let videos: std::borrow::Cow<[VideoFormat]> = if limits == crate::player::BuildLimits::NONE {
+        std::borrow::Cow::Borrowed(&resolved.videos)
+    } else {
+        resolved
+            .videos
+            .iter()
+            .filter(|v| limits.allows(&v.vcodec, v.height))
+            .cloned()
+            .collect()
+    };
+    if videos.is_empty() {
         return None;
     }
     let primary_audio = if resolved.is_live {
@@ -676,171 +703,96 @@ pub fn select_stream(
             Codec::Avc => {
                 if max_height > 720 {
                     chosen = chosen.or_else(|| {
-                        pick_best(
-                            &resolved.videos,
-                            has_audio,
-                            resolved.is_live,
-                            hdr,
-                            codec,
-                            |v| {
-                                v.height > 720
-                                    && v.height <= max_height
-                                    && sdr_ok(v)
-                                    && fps30(v)
-                                    && codec_matches(&v.vcodec, Codec::Avc)
-                            },
-                        )
+                        pick_best(&videos, has_audio, resolved.is_live, hdr, codec, |v| {
+                            v.height > 720
+                                && v.height <= max_height
+                                && sdr_ok(v)
+                                && fps30(v)
+                                && codec_matches(&v.vcodec, Codec::Avc)
+                        })
                     });
                     chosen = chosen.or_else(|| {
-                        pick_best(
-                            &resolved.videos,
-                            has_audio,
-                            resolved.is_live,
-                            hdr,
-                            codec,
-                            |v| {
-                                v.height > 0
-                                    && v.height <= 720
-                                    && sdr_ok(v)
-                                    && fps60(v)
-                                    && codec_matches(&v.vcodec, Codec::Avc)
-                            },
-                        )
+                        pick_best(&videos, has_audio, resolved.is_live, hdr, codec, |v| {
+                            v.height > 0
+                                && v.height <= 720
+                                && sdr_ok(v)
+                                && fps60(v)
+                                && codec_matches(&v.vcodec, Codec::Avc)
+                        })
                     });
                 } else if max_height > 0 {
                     chosen = chosen.or_else(|| {
-                        pick_best(
-                            &resolved.videos,
-                            has_audio,
-                            resolved.is_live,
-                            hdr,
-                            codec,
-                            |v| {
-                                height_ok(v)
-                                    && sdr_ok(v)
-                                    && fps60(v)
-                                    && codec_matches(&v.vcodec, Codec::Avc)
-                            },
-                        )
+                        pick_best(&videos, has_audio, resolved.is_live, hdr, codec, |v| {
+                            height_ok(v)
+                                && sdr_ok(v)
+                                && fps60(v)
+                                && codec_matches(&v.vcodec, Codec::Avc)
+                        })
                     });
                 } else {
                     chosen = chosen.or_else(|| {
-                        pick_best(
-                            &resolved.videos,
-                            has_audio,
-                            resolved.is_live,
-                            hdr,
-                            codec,
-                            |v| sdr_ok(v) && fps30(v) && codec_matches(&v.vcodec, Codec::Avc),
-                        )
+                        pick_best(&videos, has_audio, resolved.is_live, hdr, codec, |v| {
+                            sdr_ok(v) && fps30(v) && codec_matches(&v.vcodec, Codec::Avc)
+                        })
                     });
                 }
                 chosen = chosen
                     .or_else(|| {
-                        pick_best(
-                            &resolved.videos,
-                            has_audio,
-                            resolved.is_live,
-                            hdr,
-                            codec,
-                            |v| height_ok(v) && sdr_ok(v) && fps30(v) && !is_av1(&v.vcodec),
-                        )
+                        pick_best(&videos, has_audio, resolved.is_live, hdr, codec, |v| {
+                            height_ok(v) && sdr_ok(v) && fps30(v) && !is_av1(&v.vcodec)
+                        })
                     })
                     .or_else(|| {
-                        pick_best(
-                            &resolved.videos,
-                            has_audio,
-                            resolved.is_live,
-                            hdr,
-                            codec,
-                            |v| height_ok(v) && sdr_ok(v) && !is_av1(&v.vcodec),
-                        )
+                        pick_best(&videos, has_audio, resolved.is_live, hdr, codec, |v| {
+                            height_ok(v) && sdr_ok(v) && !is_av1(&v.vcodec)
+                        })
                     })
                     .or_else(|| {
-                        pick_best(
-                            &resolved.videos,
-                            has_audio,
-                            resolved.is_live,
-                            hdr,
-                            codec,
-                            |v| height_ok(v) && sdr_ok(v) && fps30(v),
-                        )
+                        pick_best(&videos, has_audio, resolved.is_live, hdr, codec, |v| {
+                            height_ok(v) && sdr_ok(v) && fps30(v)
+                        })
                     });
             }
             Codec::Vp9 => {
                 chosen = chosen
                     .or_else(|| {
-                        pick_best(
-                            &resolved.videos,
-                            has_audio,
-                            resolved.is_live,
-                            hdr,
-                            codec,
-                            |v| {
-                                height_ok(v)
-                                    && sdr_ok(v)
-                                    && fps30(v)
-                                    && codec_matches(&v.vcodec, Codec::Vp9)
-                            },
-                        )
+                        pick_best(&videos, has_audio, resolved.is_live, hdr, codec, |v| {
+                            height_ok(v)
+                                && sdr_ok(v)
+                                && fps30(v)
+                                && codec_matches(&v.vcodec, Codec::Vp9)
+                        })
                     })
                     .or_else(|| {
-                        pick_best(
-                            &resolved.videos,
-                            has_audio,
-                            resolved.is_live,
-                            hdr,
-                            codec,
-                            |v| height_ok(v) && sdr_ok(v) && fps30(v) && !is_av1(&v.vcodec),
-                        )
+                        pick_best(&videos, has_audio, resolved.is_live, hdr, codec, |v| {
+                            height_ok(v) && sdr_ok(v) && fps30(v) && !is_av1(&v.vcodec)
+                        })
                     })
                     .or_else(|| {
-                        pick_best(
-                            &resolved.videos,
-                            has_audio,
-                            resolved.is_live,
-                            hdr,
-                            codec,
-                            |v| height_ok(v) && sdr_ok(v) && !is_av1(&v.vcodec),
-                        )
+                        pick_best(&videos, has_audio, resolved.is_live, hdr, codec, |v| {
+                            height_ok(v) && sdr_ok(v) && !is_av1(&v.vcodec)
+                        })
                     })
                     .or_else(|| {
-                        pick_best(
-                            &resolved.videos,
-                            has_audio,
-                            resolved.is_live,
-                            hdr,
-                            codec,
-                            |v| height_ok(v) && sdr_ok(v) && fps30(v),
-                        )
+                        pick_best(&videos, has_audio, resolved.is_live, hdr, codec, |v| {
+                            height_ok(v) && sdr_ok(v) && fps30(v)
+                        })
                     });
             }
             Codec::Av1 => {
                 chosen = chosen
                     .or_else(|| {
-                        pick_best(
-                            &resolved.videos,
-                            has_audio,
-                            resolved.is_live,
-                            hdr,
-                            codec,
-                            |v| {
-                                height_ok(v)
-                                    && sdr_ok(v)
-                                    && fps30(v)
-                                    && codec_matches(&v.vcodec, Codec::Av1)
-                            },
-                        )
+                        pick_best(&videos, has_audio, resolved.is_live, hdr, codec, |v| {
+                            height_ok(v)
+                                && sdr_ok(v)
+                                && fps30(v)
+                                && codec_matches(&v.vcodec, Codec::Av1)
+                        })
                     })
                     .or_else(|| {
-                        pick_best(
-                            &resolved.videos,
-                            has_audio,
-                            resolved.is_live,
-                            hdr,
-                            codec,
-                            |v| height_ok(v) && sdr_ok(v) && fps30(v),
-                        )
+                        pick_best(&videos, has_audio, resolved.is_live, hdr, codec, |v| {
+                            height_ok(v) && sdr_ok(v) && fps30(v)
+                        })
                     });
             }
         }
@@ -849,46 +801,18 @@ pub fn select_stream(
     // General / fallback tiers.
     chosen = chosen
         .or_else(|| {
-            pick_best(
-                &resolved.videos,
-                has_audio,
-                resolved.is_live,
-                hdr,
-                codec,
-                |v| height_ok(v) && sdr_ok(v) && codec_matches(&v.vcodec, codec),
-            )
+            pick_best(&videos, has_audio, resolved.is_live, hdr, codec, |v| {
+                height_ok(v) && sdr_ok(v) && codec_matches(&v.vcodec, codec)
+            })
         })
         .or_else(|| {
-            pick_best(
-                &resolved.videos,
-                has_audio,
-                resolved.is_live,
-                hdr,
-                codec,
-                |v| height_ok(v) && sdr_ok(v),
-            )
+            pick_best(&videos, has_audio, resolved.is_live, hdr, codec, |v| {
+                height_ok(v) && sdr_ok(v)
+            })
         })
-        .or_else(|| {
-            pick_best(
-                &resolved.videos,
-                has_audio,
-                resolved.is_live,
-                hdr,
-                codec,
-                height_ok,
-            )
-        })
-        .or_else(|| {
-            pick_best(
-                &resolved.videos,
-                has_audio,
-                resolved.is_live,
-                hdr,
-                codec,
-                |_| true,
-            )
-        })
-        .or_else(|| resolved.videos.first());
+        .or_else(|| pick_best(&videos, has_audio, resolved.is_live, hdr, codec, height_ok))
+        .or_else(|| pick_best(&videos, has_audio, resolved.is_live, hdr, codec, |_| true))
+        .or_else(|| videos.first());
 
     let video = chosen?;
     let muxed = is_muxed(video);
@@ -1214,7 +1138,15 @@ mod tests {
         let s = sample_resolved(false);
 
         // Low-power AVC capped at 720p picks 720p60 AVC and opus audio, propagates max available_at.
-        let lp720 = select_stream(&s, 720, Codec::Avc, false, true).unwrap();
+        let lp720 = select_stream_in(
+            crate::player::BuildLimits::NONE,
+            &s,
+            720,
+            Codec::Avc,
+            false,
+            true,
+        )
+        .unwrap();
         assert_eq!(lp720.video_url, "https://cdn.example/avc720_60.mp4");
         assert_eq!(
             lp720.audio_url.as_deref(),
@@ -1225,27 +1157,97 @@ mod tests {
         assert_eq!(lp720.extra_audios[0].language, "pt");
 
         // Low-power AVC capped at 1080p prefers 1080p30 AVC over 720p60.
-        let lp1080 = select_stream(&s, 1080, Codec::Avc, false, true).unwrap();
+        let lp1080 = select_stream_in(
+            crate::player::BuildLimits::NONE,
+            &s,
+            1080,
+            Codec::Avc,
+            false,
+            true,
+        )
+        .unwrap();
         assert_eq!(lp1080.video_url, "https://cdn.example/avc1080_30.mp4");
 
         // Low-power VP9 avoids 60fps and avoids AV1, falling back to 1080p30 AVC when VP9 30fps SDR is absent.
-        let lp_vp9 = select_stream(&s, 1080, Codec::Vp9, false, true).unwrap();
+        let lp_vp9 = select_stream_in(
+            crate::player::BuildLimits::NONE,
+            &s,
+            1080,
+            Codec::Vp9,
+            false,
+            true,
+        )
+        .unwrap();
         assert_eq!(lp_vp9.video_url, "https://cdn.example/avc1080_30.mp4");
 
         // Standard VP9 SDR 1080p picks 1080p60 VP9 (not HDR).
-        let std_vp9 = select_stream(&s, 1080, Codec::Vp9, false, false).unwrap();
+        let std_vp9 = select_stream_in(
+            crate::player::BuildLimits::NONE,
+            &s,
+            1080,
+            Codec::Vp9,
+            false,
+            false,
+        )
+        .unwrap();
         assert_eq!(std_vp9.video_url, "https://cdn.example/vp9_1080_60.webm");
 
         // Standard VP9 with HDR enabled picks HDR VP9.
-        let std_hdr = select_stream(&s, 1080, Codec::Vp9, true, false).unwrap();
+        let std_hdr = select_stream_in(
+            crate::player::BuildLimits::NONE,
+            &s,
+            1080,
+            Codec::Vp9,
+            true,
+            false,
+        )
+        .unwrap();
         assert_eq!(
             std_hdr.video_url,
             "https://cdn.example/vp9_1080_30_hdr.webm"
         );
 
         // Explicit AV1 choice picks AV1.
-        let av1 = select_stream(&s, 720, Codec::Av1, false, true).unwrap();
+        let av1 = select_stream_in(
+            crate::player::BuildLimits::NONE,
+            &s,
+            720,
+            Codec::Av1,
+            false,
+            true,
+        )
+        .unwrap();
         assert_eq!(av1.video_url, "https://cdn.example/av1_720_30.mp4");
+    }
+
+    #[test]
+    fn select_stream_keeps_within_the_build_limits() {
+        use crate::player::BuildLimits;
+        let s = sample_resolved(false);
+        let avc_720 = BuildLimits {
+            max_height: 720,
+            codecs: &[Codec::Avc],
+        };
+        // "Best" and a VP9 preference still end at 720p AVC.
+        for (h, codec, low_power) in [(0, Codec::Vp9, false), (1080, Codec::Av1, true)] {
+            let sel = select_stream_in(avc_720, &s, h, codec, false, low_power).unwrap();
+            assert_eq!(sel.video_url, "https://cdn.example/avc720_60.mp4");
+        }
+        // Only VP9: never the AVC or AV1 streams, even as a last resort.
+        let vp9 = BuildLimits {
+            max_height: 0,
+            codecs: &[Codec::Vp9],
+        };
+        let sel = select_stream_in(vp9, &s, 720, Codec::Avc, false, true).unwrap();
+        assert!(sel.video_url.ends_with(".webm"), "{}", sel.video_url);
+        let none = BuildLimits {
+            max_height: 480,
+            codecs: &[Codec::Vp9],
+        };
+        assert_eq!(
+            select_stream_in(none, &s, 0, Codec::Vp9, false, false),
+            None
+        );
     }
 
     #[test]
@@ -1263,7 +1265,15 @@ mod tests {
             format_id: "95".into(),
             available_at: None,
         }];
-        let picked = select_stream(&live, 720, Codec::Avc, false, true).unwrap();
+        let picked = select_stream_in(
+            crate::player::BuildLimits::NONE,
+            &live,
+            720,
+            Codec::Avc,
+            false,
+            true,
+        )
+        .unwrap();
         assert!(picked.audio_url.is_none());
         assert!(picked.extra_audios.is_empty());
     }
@@ -1289,13 +1299,33 @@ mod tests {
                 available_at: None,
             })
             .collect();
-        assert_eq!(select_stream(&live, 720, Codec::Avc, false, true), None);
+        assert_eq!(
+            select_stream_in(
+                crate::player::BuildLimits::NONE,
+                &live,
+                720,
+                Codec::Avc,
+                false,
+                true
+            ),
+            None
+        );
         // a VOD without any audio format, likewise
         let mut vod = sample_resolved(false);
         vod.videos.retain(|v| !is_muxed(v));
         vod.audios.clear();
         assert!(!vod.videos.is_empty());
-        assert_eq!(select_stream(&vod, 720, Codec::Avc, false, true), None);
+        assert_eq!(
+            select_stream_in(
+                crate::player::BuildLimits::NONE,
+                &vod,
+                720,
+                Codec::Avc,
+                false,
+                true
+            ),
+            None
+        );
     }
 
     #[test]
@@ -1308,7 +1338,15 @@ mod tests {
         hls.tbr = 99_999.0;
         hls.acodec = "none".into();
         vod.videos.push(hls);
-        let picked = select_stream(&vod, 1080, Codec::Avc, false, true).unwrap();
+        let picked = select_stream_in(
+            crate::player::BuildLimits::NONE,
+            &vod,
+            1080,
+            Codec::Avc,
+            false,
+            true,
+        )
+        .unwrap();
         assert!(
             !picked.video_url.contains("hls_playlist"),
             "{}",

@@ -391,6 +391,15 @@ impl Codec {
             .unwrap_or_default()
     }
 
+    /// Is `vcodec` (yt-dlp's or YouTube's codec string) this codec?
+    pub fn matches(self, vcodec: &str) -> bool {
+        match self {
+            Self::Av1 => vcodec.starts_with("av01"),
+            Self::Vp9 => vcodec.starts_with("vp09") || vcodec == "vp9",
+            Self::Avc => vcodec.starts_with("avc1"),
+        }
+    }
+
     fn vcodec_prefix(self) -> &'static str {
         match self {
             Self::Av1 => "av01",
@@ -400,8 +409,85 @@ impl Codec {
     }
 }
 
-/// The highest resolutions Settings offers (0 = no limit).
+/// The highest resolutions Settings offers (0 = no limit). A build
+/// limited by `CATTUBE_MAX_HEIGHT` offers [`resolutions`] instead.
 pub const RESOLUTIONS: [u32; 7] = [0, 4320, 2160, 1440, 1080, 720, 480];
+
+/// What a build may play, fixed when it is compiled (see `build.rs`):
+/// `CATTUBE_MAX_HEIGHT` and `CATTUBE_CODECS`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BuildLimits {
+    /// The highest resolution; 0 = no limit.
+    pub max_height: u32,
+    /// The codecs allowed, in [`Codec::ALL`]'s order; never empty.
+    pub codecs: &'static [Codec],
+}
+
+/// This build's limits.
+pub const LIMITS: BuildLimits = include!(concat!(env!("OUT_DIR"), "/build_limits.rs"));
+
+impl BuildLimits {
+    pub const NONE: BuildLimits = BuildLimits {
+        max_height: 0,
+        codecs: &Codec::ALL,
+    };
+
+    fn codecs_limited(self) -> bool {
+        self.codecs.len() < Codec::ALL.len()
+    }
+
+    /// The highest resolutions Settings offers.
+    pub fn resolutions(self) -> Vec<u32> {
+        RESOLUTIONS
+            .into_iter()
+            .filter(|&h| self.max_height == 0 || (h != 0 && h <= self.max_height))
+            .collect()
+    }
+
+    /// `h` within the limit (0, "Best", is the limit itself).
+    pub fn clamp_height(self, h: u32) -> u32 {
+        if self.max_height != 0 && (h == 0 || h > self.max_height) {
+            self.max_height
+        } else {
+            h
+        }
+    }
+
+    /// `c` if allowed, else the first allowed of VP9, AVC, AV1.
+    pub fn allowed_codec(self, c: Codec) -> Codec {
+        if self.codecs.contains(&c) {
+            return c;
+        }
+        [Codec::Vp9, Codec::Avc, Codec::Av1]
+            .into_iter()
+            .find(|c| self.codecs.contains(c))
+            .unwrap_or(c)
+    }
+
+    /// May a stream with this `vcodec` and height be played?
+    pub fn allows(self, vcodec: &str, height: u32) -> bool {
+        (self.max_height == 0 || (height > 0 && height <= self.max_height))
+            && (!self.codecs_limited() || self.codecs.iter().any(|&c| c.matches(vcodec)))
+    }
+
+    /// yt-dlp's filter for the allowed codecs ("" when all are).
+    fn codec_filter(self) -> String {
+        if !self.codecs_limited() {
+            return String::new();
+        }
+        let alts: Vec<&str> = self
+            .codecs
+            .iter()
+            .map(|c| match c {
+                Codec::Av1 => "av01",
+                // VP9 also shows up as plain "vp9".
+                Codec::Vp9 => "vp09|vp9$",
+                Codec::Avc => "avc1",
+            })
+            .collect();
+        format!("[vcodec~='^({})']", alts.join("|"))
+    }
+}
 
 pub fn resolution_label(h: u32) -> String {
     match h {
@@ -422,7 +508,24 @@ pub fn resolution_label(h: u32) -> String {
 /// - When the preferred codec is not AV1, fallbacks exclude AV1
 ///   (`[vcodec!^=av01]`) before trying any codec so boxes without an AV1
 ///   hardware decoder do not silently drop into software AV1 decoding.
+///
+/// A build limited by `CATTUBE_MAX_HEIGHT` / `CATTUBE_CODECS` never asks for
+/// more: every choice, the last fallbacks too, keeps within [`LIMITS`].
 pub fn format_string(max_h: u32, codec: Codec, hdr: bool, low_power: bool) -> String {
+    format_string_in(LIMITS, max_h, codec, hdr, low_power)
+}
+
+fn format_string_in(
+    limits: BuildLimits,
+    max_h: u32,
+    codec: Codec,
+    hdr: bool,
+    low_power: bool,
+) -> String {
+    let max_h = limits.clamp_height(max_h);
+    let codec = limits.allowed_codec(codec);
+    // Added to every choice; `h` already holds a height limit.
+    let lim = limits.codec_filter();
     let h = if max_h == 0 {
         String::new()
     } else {
@@ -436,7 +539,15 @@ pub fn format_string(max_h: u32, codec: Codec, hdr: bool, low_power: bool) -> St
     } else {
         String::new()
     };
-    let general = format!("bv*{h}{sdr}[vcodec^={p}]+ba{alt}/bv*{h}{sdr}+ba/bv*{h}+ba/b{h}/b");
+    // With a height limit, `b{h}` is already the last resort.
+    let last = if limits.max_height == 0 {
+        format!("/b{lim}")
+    } else {
+        String::new()
+    };
+    let general = format!(
+        "bv*{h}{sdr}[vcodec^={p}]+ba{alt}/bv*{h}{sdr}{lim}+ba/bv*{h}{lim}+ba/b{h}{lim}{last}"
+    );
     if !low_power {
         return general;
     }
@@ -449,7 +560,7 @@ pub fn format_string(max_h: u32, codec: Codec, hdr: bool, low_power: bool) -> St
     } else {
         format!("[vcodec^={p}]")
     };
-    let pair = |filter: &str| format!("bv*{filter}+ba/b{filter}");
+    let pair = |filter: &str| format!("bv*{filter}{lim}+ba/b{filter}{lim}");
     let mut parts = Vec::new();
     match codec {
         Codec::Avc => {
@@ -705,6 +816,9 @@ fn mpv_argv_inner(
     }
     if o.stats {
         opts.push("cattube_osd-stats=yes".into());
+    }
+    if LIMITS.max_height != 0 {
+        opts.push(format!("cattube_osd-max_height={}", LIMITS.max_height));
     }
     if idle_direct {
         if crate::youtube::is_video_id(&o.video_id) {
@@ -1222,6 +1336,48 @@ mod tests {
     }
 
     #[test]
+    fn build_limits_cap_settings_and_formats() {
+        let lim = BuildLimits {
+            max_height: 1080,
+            codecs: &[Codec::Vp9, Codec::Avc],
+        };
+        assert_eq!(lim.resolutions(), vec![1080, 720, 480]);
+        assert_eq!(BuildLimits::NONE.resolutions(), RESOLUTIONS.to_vec());
+        assert_eq!((lim.clamp_height(0), lim.clamp_height(2160)), (1080, 1080));
+        assert_eq!(lim.clamp_height(720), 720);
+        assert_eq!(lim.allowed_codec(Codec::Av1), Codec::Vp9);
+        assert_eq!(lim.allowed_codec(Codec::Avc), Codec::Avc);
+        assert!(lim.allows("vp9", 1080) && lim.allows("avc1.64001F", 480));
+        assert!(!lim.allows("av01.0.08M.08", 720) && !lim.allows("avc1.640033", 1440));
+        // Every choice keeps within the limits, the last resorts too.
+        for low_power in [false, true] {
+            for codec in Codec::ALL {
+                let f = format_string_in(lim, 0, codec, true, low_power);
+                for choice in f.split('/') {
+                    let choice = choice.trim_matches(['(', ')']);
+                    let caps: Vec<u32> = choice
+                        .split("[height<=")
+                        .skip(1)
+                        .filter_map(|c| c.split(']').next()?.parse().ok())
+                        .collect();
+                    assert!(
+                        !caps.is_empty() && caps.iter().all(|&c| c <= 1080),
+                        "{choice} in {f}"
+                    );
+                    assert!(
+                        choice.contains("[vcodec~='^(vp09|vp9$|avc1)']")
+                            || choice.contains("[vcodec^=avc1]")
+                            || choice.contains("vp09")
+                            || choice.contains("[vcodec=vp9]"),
+                        "{choice} in {f}"
+                    );
+                    assert!(!choice.contains("av01]") || choice.contains("!^=av01"));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn mpv_conf_hwdec_counts_outside_profiles_only() {
         assert!(mpv_conf_sets_hwdec("vo=gpu\nhwdec=v4l2m2m-copy\n"));
         assert!(mpv_conf_sets_hwdec("  hwdec = auto  "));
@@ -1235,11 +1391,11 @@ mod tests {
     #[test]
     fn formats() {
         assert_eq!(
-            format_string(1080, Codec::Avc, false, false),
+            format_string_in(BuildLimits::NONE, 1080, Codec::Avc, false, false),
             "bv*[height<=1080][dynamic_range=SDR][vcodec^=avc1]+ba/bv*[height<=1080][dynamic_range=SDR]+ba/bv*[height<=1080]+ba/b[height<=1080]/b"
         );
         assert_eq!(
-            format_string(0, Codec::Vp9, true, false),
+            format_string_in(BuildLimits::NONE, 0, Codec::Vp9, true, false),
             "bv*[vcodec^=vp09]+ba/bv*[vcodec=vp9]+ba/bv*+ba/bv*+ba/b/b"
         );
         assert_eq!(Codec::from_key("av1"), Codec::Av1);
@@ -1250,7 +1406,7 @@ mod tests {
 
     #[test]
     fn low_power_tries_all_capped_formats_before_uncapped_fallbacks() {
-        let vp9_sel = format_string(720, Codec::Vp9, false, true);
+        let vp9_sel = format_string_in(BuildLimits::NONE, 720, Codec::Vp9, false, true);
         let cap30 = "[height<=720][dynamic_range=?SDR][fps<=30]";
         let vp9 = "[vcodec~='^(vp09|vp9$)']";
         let no_av1 = "[vcodec!^=av01]";
@@ -1258,12 +1414,12 @@ mod tests {
             vp9_sel,
             format!(
                 "(bv*{cap30}{vp9}+ba/b{cap30}{vp9})/bv*{cap30}{no_av1}+ba/b{cap30}{no_av1}/bv*[height<=720][dynamic_range=?SDR]{no_av1}+ba/b[height<=720][dynamic_range=?SDR]{no_av1}/bv*{cap30}+ba/b{cap30}/{}",
-                format_string(720, Codec::Vp9, false, false)
+                format_string_in(BuildLimits::NONE, 720, Codec::Vp9, false, false)
             )
         );
 
         // H.264 up to 720p allows 60 fps and excludes AV1 before falling back to any codec.
-        let avc720 = format_string(720, Codec::Avc, false, true);
+        let avc720 = format_string_in(BuildLimits::NONE, 720, Codec::Avc, false, true);
         assert!(avc720.starts_with(
             "(bv*[height<=720][dynamic_range=?SDR][fps<=?60][vcodec^=avc1]+ba/b[height<=720][dynamic_range=?SDR][fps<=?60][vcodec^=avc1])/"
         ));
@@ -1274,7 +1430,7 @@ mod tests {
         assert!(no_av1_pos < any_pos);
 
         // Above 720p, H.264 prefers >720p at <=30 fps, then 720p60, keeping max_h as the first height<= match.
-        let avc1080 = format_string(1080, Codec::Avc, false, true);
+        let avc1080 = format_string_in(BuildLimits::NONE, 1080, Codec::Avc, false, true);
         assert!(avc1080.starts_with(
             "(bv*[height<=1080][height>720][dynamic_range=?SDR][fps<=30][vcodec^=avc1]+ba/"
         ));
@@ -1283,12 +1439,12 @@ mod tests {
         );
 
         // Best (0) carries no height<= cap so the OSD quality menu still detects Best.
-        let avc_best = format_string(0, Codec::Avc, false, true);
+        let avc_best = format_string_in(BuildLimits::NONE, 0, Codec::Avc, false, true);
         assert!(!avc_best.contains("height<="));
         assert!(avc_best.contains("[vcodec!^=av01]"));
 
         // Explicit AV1 choice does not insert an AV1 exclusion.
-        let av1_sel = format_string(720, Codec::Av1, false, true);
+        let av1_sel = format_string_in(BuildLimits::NONE, 720, Codec::Av1, false, true);
         assert!(!av1_sel.contains("[vcodec!^=av01]"));
         assert!(
             av1_sel.starts_with("(bv*[height<=720][dynamic_range=?SDR][fps<=30][vcodec^=av01]+ba/")
@@ -1345,7 +1501,12 @@ mod tests {
         assert!(v.contains(&"--resume-playback=no".to_string()));
         assert!(v.contains(&"--speed=1".to_string()));
         assert!(v.contains(&"--force-media-title=Spring".to_string()));
-        assert!(v.contains(&"--script-opts=ytdl_hook-ytdl_path=/d/yt-dlp,ytdl_hook-try_ytdl_first=yes,ytdl_hook-exclude=googlevideo%.com/,cattube_osd-accent=7c6cf0,cattube_osd-position_dir=/d/positions".to_string()));
+        // A build with a highest resolution tells the OSD's quality menu.
+        let cap = match LIMITS.max_height {
+            0 => String::new(),
+            h => format!(",cattube_osd-max_height={h}"),
+        };
+        assert!(v.contains(&format!("--script-opts=ytdl_hook-ytdl_path=/d/yt-dlp,ytdl_hook-try_ytdl_first=yes,ytdl_hook-exclude=googlevideo%.com/,cattube_osd-accent=7c6cf0{cap},cattube_osd-position_dir=/d/positions")));
         assert!(v.contains(&"--ytdl-raw-options=js-runtimes=deno:/d/deno,sub-langs=\"en,en-(?-i:[A-Z]).*,en-orig\",write-subs=,write-auto-subs=,extractor-args=\"youtube:skip=translated_subs\"".to_string()));
         assert!(v.contains(&"--sid=no".to_string()));
         assert!(v.contains(&"--demuxer-max-bytes=256MiB".to_string()));
