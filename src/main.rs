@@ -282,7 +282,7 @@ impl App {
 
     fn toast(&mut self, ctx: &egui::Context, text: &str) {
         self.toast = Some((
-            i18n::tr(text).to_string(),
+            i18n::tr_msg(text).into_owned(),
             Instant::now() + Duration::from_secs(3),
         ));
         ctx.request_repaint();
@@ -640,6 +640,7 @@ impl App {
             buffer_mib: self.prefs.buffer,
             hide_on_back: on_catostv() && !self.quit_after_play,
             stats: self.prefs.player_stats,
+            lang: self.prefs.language.key().into(),
             hwdec: player::hwdec_choice(
                 std::env::var("CATTUBE_HWDEC").ok().as_deref(),
                 player::mpv_conf_paths().iter().any(|p| {
@@ -863,7 +864,7 @@ impl App {
                     return;
                 }
                 if let Some(err) = error {
-                    self.toast(ctx, i18n::tr(&err));
+                    self.toast(ctx, &err);
                 }
                 // Fresh progress must not steal focus from another window.
                 // Home has no logged-in personalization in CatTubeLite, so only

@@ -38,15 +38,48 @@
 --   subtitle names for the next episode arrive as `cattube-subs A;B`.
 --
 -- Drawn as ASS on a 1920x1080 canvas (scaled by mpv), accent from
--- --script-opts=cattube_osd-accent=RRGGBB.
+-- --script-opts=cattube_osd-accent=RRGGBB, in the interface language
+-- from --script-opts=cattube_osd-lang=pt (English otherwise).
 
 local mp = require "mp"
 local options = require "mp.options"
 local assdraw = require "mp.assdraw"
 local utils = require "mp.utils"
 
-local opts = { accent = "7c6cf0", subs = "", hide = "no", position_dir = "", low_power = false, stats = false, video_id = "", is_live = false, max_height = 0 }
+local opts = { accent = "7c6cf0", subs = "", hide = "no", position_dir = "", low_power = false, stats = false, video_id = "", is_live = false, max_height = 0, lang = "en" }
 options.read_options(opts, "cattube_osd")
+
+-- The bar's words in Brazilian Portuguese; anything else stays English.
+-- CatTube translates what it sends itself (related-video errors, titles).
+local PT = {
+    ["Pause"] = "Pausar", ["Play"] = "Reproduzir",
+    ["Previous video"] = "Vídeo anterior", ["Next video"] = "Próximo vídeo",
+    ["Quality"] = "Qualidade", ["Subtitles"] = "Legendas", ["Audio"] = "Áudio",
+    ["Best"] = "Melhor", ["now"] = "agora", ["Off"] = "Desativadas",
+    ["Track"] = "Faixa", ["forced"] = "forçada",
+    ["No subtitles in this video"] = "Este vídeo não tem legendas",
+    ["No audio tracks"] = "Nenhuma faixa de áudio",
+    ["Subtitles off"] = "Legendas desativadas",
+    ["Are you still watching?"] = "Você ainda está assistindo?",
+    ["Continue"] = "Continuar", ["Stop"] = "Parar",
+    ["Up next in"] = "A seguir em", ["Play now"] = "Ver agora", ["Cancel"] = "Cancelar",
+    ["LIVE"] = "AO VIVO", ["Ends at"] = "Termina às",
+    ["Related videos"] = "Vídeos relacionados", ["Loading…"] = "Carregando…",
+    ["YouTube didn't answer properly"] = "O YouTube não respondeu corretamente",
+    ["No related videos"] = "Nenhum vídeo relacionado",
+    ["Video"] = "Vídeo", ["Decoder"] = "Decodificador",
+    ["software"] = "software", ["hardware"] = "hardware",
+    ["Dropped: %s decoder, %s output"] = "Perdidos: %s no decodificador, %s na saída",
+    ["Memory: player %s MiB, free %s MiB"] = "Memória: player %s MiB, livre %s MiB",
+    English = "Inglês", German = "Alemão", French = "Francês", Spanish = "Espanhol",
+    Italian = "Italiano", Portuguese = "Português", Russian = "Russo",
+    Japanese = "Japonês", Korean = "Coreano", Chinese = "Chinês", Hindi = "Hindi",
+    Arabic = "Árabe", Dutch = "Holandês", Polish = "Polonês", Turkish = "Turco",
+    Ukrainian = "Ucraniano", Indonesian = "Indonésio", Vietnamese = "Vietnamita",
+}
+local function T(text)
+    return opts.lang == "pt" and PT[text] or text
+end
 
 -- The player owns its last position. Watcher/network delays cannot lose it.
 local current_video = opts.video_id or ""
@@ -124,14 +157,14 @@ end
 -- Three groups: episodes on the left, playback in the middle, tracks on
 -- the right. The episode buttons show only when there is one
 -- (`cattube-episodes PREV NEXT`, each "yes" or "no").
-local pause_button = { label = "Pause", group = "play", act = function() mp.commandv("cycle", "pause") end }
+local pause_button = { label = T("Pause"), group = "play", act = function() mp.commandv("cycle", "pause") end }
 local buttons = {
-    { label = "Previous video",   group = "ep", hidden = true, act = function() episode("prev") end },
-    { label = "Next video",       group = "ep", hidden = true, act = function() episode("next") end },
+    { label = T("Previous video"), group = "ep", hidden = true, act = function() episode("prev") end },
+    { label = T("Next video"),    group = "ep", hidden = true, act = function() episode("next") end },
     pause_button,
-    { label = "Quality",          group = "track", act = function() open_menu("quality") end },
-    { label = "Subtitles",        group = "track", act = function() open_menu("sub") end },
-    { label = "Audio",            group = "track", act = function() open_menu("audio") end },
+    { label = T("Quality"),       group = "track", act = function() open_menu("quality") end },
+    { label = T("Subtitles"),     group = "track", act = function() open_menu("sub") end },
+    { label = T("Audio"),         group = "track", act = function() open_menu("audio") end },
 }
 
 local function visible_buttons()
@@ -185,8 +218,8 @@ end
 
 local function text_width(label, size)
     -- Rough: the font is proportional, 0.52 em per character is close for
-    -- the labels used here.
-    return #label * size * 0.52
+    -- the labels used here (UTF-8 continuation bytes do not count).
+    return select(2, label:gsub("[^\128-\191]", "")) * size * 0.52
 end
 
 local render_menu, render_card, render_related, render_volume -- below
@@ -363,7 +396,7 @@ local function render()
     local dur = mp.get_property_number("duration", 0)
     local paused = mp.get_property_native("pause", false)
     local title = mp.get_property("media-title", "")
-    pause_button.label = paused and "Play" or "Pause"
+    pause_button.label = T(paused and "Play" or "Pause")
 
     local a = assdraw.ass_new()
     -- The picture darkens towards the bottom so the controls read on
@@ -401,11 +434,11 @@ local function render()
     -- When it ends, like a TV guide (a stream: that it is live).
     if is_live() then
         a:new_event()
-        a:append("{\\an3\\pos(1800,846)\\bord0\\shad0\\fs28\\b1\\1c&H4444FF&\\1a&H00&}● LIVE")
+        a:append("{\\an3\\pos(1800,846)\\bord0\\shad0\\fs28\\b1\\1c&H4444FF&\\1a&H00&}● " .. T("LIVE"))
     elseif dur > 0 then
         local ends = os.time() + math.max(0, dur - pos)
         a:new_event()
-        a:append("{\\an3\\pos(1800,846)\\bord0\\shad0\\fs28\\1c&HFFFFFF&\\1a&H40&}Ends at " .. os.date("%H:%M", math.floor(ends)))
+        a:append("{\\an3\\pos(1800,846)\\bord0\\shad0\\fs28\\1c&HFFFFFF&\\1a&H40&}" .. T("Ends at") .. " " .. os.date("%H:%M", math.floor(ends)))
     end
     draw_bar(a, pos, dur)
     -- Buttons: episodes from the left edge, playback centred, tracks to
@@ -475,15 +508,15 @@ local function track_label(t, external_n)
         label = sub_names[external_n]
     end
     if not label or label == "" then
-        label = t.lang and t.lang ~= "" and (LANGS[t.lang:lower()] or t.lang) or ("Track " .. tostring(t.id))
+        label = t.lang and t.lang ~= "" and (LANGS[t.lang:lower()] and T(LANGS[t.lang:lower()]) or t.lang) or (T("Track") .. " " .. tostring(t.id))
     end
-    if t.forced then label = label .. " · forced" end
+    if t.forced then label = label .. " · " .. T("forced") end
     return label
 end
 
 -- The highest qualities offered; a quality change reloads the
 -- video where it is (CatTube does that).
-local QUALITIES = { { "Best", 0 }, { "4K", 2160 }, { "1440p", 1440 }, { "1080p", 1080 }, { "720p", 720 }, { "480p", 480 } }
+local QUALITIES = { { T("Best"), 0 }, { "4K", 2160 }, { "1440p", 1440 }, { "1080p", 1080 }, { "720p", 720 }, { "480p", 480 } }
 -- A build limited to a highest resolution (CATTUBE_MAX_HEIGHT, passed as
 -- --script-opts=cattube_osd-max_height=1080) offers it and those below.
 if opts.max_height > 0 then
@@ -519,7 +552,7 @@ local function build_menu(kind)
             items[#items + 1] = { label = q[1], id = tostring(q[2]), selected = q[2] == cap }
         end
         local now = quality_class()
-        title = "Quality" .. (now > 0 and (" · now " .. tostring(now) .. "p") or "")
+        title = T("Quality") .. (now > 0 and (" · " .. T("now") .. " " .. tostring(now) .. "p") or "")
     end
     if kind == "quality" then
         local index = 1
@@ -531,7 +564,7 @@ local function build_menu(kind)
     local tracks = mp.get_property_native("track-list", {})
     local current = mp.get_property(kind == "sub" and "sid" or "aid", "no")
     if kind == "sub" then
-        items[1] = { label = "Off", id = "no", selected = current == "no" }
+        items[1] = { label = T("Off"), id = "no", selected = current == "no" }
     end
     local external_n = 0
     for _, t in ipairs(tracks) do
@@ -554,7 +587,7 @@ end
 open_menu = function(kind)
     menu = build_menu(kind)
     if #menu.items == 0 then
-        mp.osd_message(kind == "sub" and "No subtitles in this video" or "No audio tracks", 1.5)
+        mp.osd_message(T(kind == "sub" and "No subtitles in this video" or "No audio tracks"), 1.5)
         menu = nil
         return
     end
@@ -569,10 +602,10 @@ local function menu_pick()
     elseif menu.kind == "sub" then
         mp.set_property("sid", it.id)
         if it.id ~= "no" then mp.set_property("sub-visibility", "yes") end
-        mp.osd_message(it.id == "no" and "Subtitles off" or ("Subtitles: " .. it.label), 1.5)
+        mp.osd_message(it.id == "no" and T("Subtitles off") or (T("Subtitles") .. ": " .. it.label), 1.5)
     else
         mp.set_property("aid", it.id)
-        mp.osd_message("Audio: " .. it.label, 1.5)
+        mp.osd_message(T("Audio") .. ": " .. it.label, 1.5)
     end
     menu = nil
     render()
@@ -626,7 +659,7 @@ render_menu = function(a)
     a:draw_stop()
     a:new_event()
     a:append(string.format("{\\an7\\pos(%d,%d)\\bord0\\shad0\\fs34\\b1\\1c&HFFFFFF&\\1a&H00&}%s",
-        px + 32, py + 28, menu.title or ({ sub = "Subtitles", audio = "Audio", quality = "Quality" })[menu.kind] or ""))
+        px + 32, py + 28, menu.title or T(({ sub = "Subtitles", audio = "Audio", quality = "Quality" })[menu.kind] or "")))
     for row = 0, shown_n - 1 do
         local i = first + row
         local it = menu.items[i]
@@ -881,19 +914,22 @@ render_card = function(a)
     local cw = CW - (cx - x) - 28
     local heading, label, b1, b2
     if card.kind == "still" then
-        heading = "Are you still watching?"
-        b1, b2 = "Continue", "Stop"
+        heading = T("Are you still watching?")
+        b1, b2 = T("Continue"), T("Stop")
     else
-        heading = "Up next in " .. tostring(card.left or 0)
-        b1, b2 = "Play now", "Cancel"
+        heading = T("Up next in") .. " " .. tostring(card.left or 0)
+        b1, b2 = T("Play now"), T("Cancel")
     end
     label = fit(clean(card.label), 30, cw)
     a:new_event()
     a:append(string.format("{\\an7\\pos(%d,%d)\\bord0\\shad0\\fs24\\1c&HFFFFFF&\\1a&H50&}%s", cx, y + 26, heading))
     a:new_event()
     a:append(string.format("{\\an7\\pos(%d,%d)\\bord0\\shad0\\fs30\\b1\\1c&HFFFFFF&\\1a&H00&}%s", cx, y + 60, label))
-    pill(a, cx, y + 124, 196, 52, b1, card.focus == 1)
-    pill(a, cx + 210, y + 124, 160, 52, b2, card.focus == 2)
+    -- Wider when a translation needs it.
+    local w1 = math.max(196, text_width(b1, 26) + 48)
+    local w2 = math.max(160, text_width(b2, 26) + 48)
+    pill(a, cx, y + 124, w1, 52, b1, card.focus == 1)
+    pill(a, cx + w1 + 14, y + 124, w2, 52, b2, card.focus == 2)
 end
 
 local function card_result(r)
@@ -1175,11 +1211,11 @@ render_related = function(a)
     a:rect_cw(-200, RY - 150, W + 200, H + 200)
     a:draw_stop()
     a:new_event()
-    a:append(string.format("{\\an1\\pos(%d,%d)\\bord0\\shad0\\fs30\\b1\\1c&HFFFFFF&\\1a&H00&}Related videos", RX, RY - 34))
+    a:append(string.format("{\\an1\\pos(%d,%d)\\bord0\\shad0\\fs30\\b1\\1c&HFFFFFF&\\1a&H00&}%s", RX, RY - 34, T("Related videos")))
     if related.loading or related.error then
         a:new_event()
         a:append(string.format("{\\an7\\pos(%d,%d)\\bord0\\shad0\\fs26\\1c&HFFFFFF&\\1a&H40&}%s",
-            RX, RY + 20, related.error and clean(related.error) or "Loading…"))
+            RX, RY + 20, related.error and clean(related.error) or T("Loading…")))
         related_overlays(nil)
         return
     end
@@ -1240,14 +1276,14 @@ mp.register_script_message("cattube-related-data", function(id, json, request)
     local d = utils.parse_json(json or "")
     related.loading = false
     if not d then
-        related.error = "YouTube didn't answer properly"
+        related.error = T("YouTube didn't answer properly")
     elseif d.error then
         related.error = d.error
     else
         related.items = d.list or {}
         related.atlas = d.atlas
         related.legacy = not d.atlas and related.items[1] and related.items[1].p ~= nil
-        related.error = #related.items == 0 and "No related videos" or nil
+        related.error = #related.items == 0 and T("No related videos") or nil
         related.index = math.max(1, math.min(related.index, #related.items))
     end
     render()
@@ -1576,14 +1612,14 @@ if opts.stats then
     local function draw_stats()
         local hw = mp.get_property("hwdec-current", "no")
         local lines = {
-            string.format("Video: %sx%s %s", plain(mp.get_property("width")),
+            string.format(T("Video") .. ": %sx%s %s", plain(mp.get_property("width")),
                 plain(mp.get_property("height")), plain(mp.get_property("video-format"))),
-            "Decoder: " .. ((hw == "no" or hw == "") and "software" or "hardware (" .. plain(hw) .. ")"),
-            string.format("Dropped: %s decoder, %s output",
+            T("Decoder") .. ": " .. ((hw == "no" or hw == "") and T("software") or T("hardware") .. " (" .. plain(hw) .. ")"),
+            string.format(T("Dropped: %s decoder, %s output"),
                 plain(mp.get_property("decoder-frame-drop-count", "0")),
                 plain(mp.get_property("frame-drop-count", "0"))),
             string.format("Buffer: %.0f s", mp.get_property_number("demuxer-cache-duration", 0)),
-            string.format("Memory: player %s MiB, free %s MiB",
+            string.format(T("Memory: player %s MiB, free %s MiB"),
                 mib_field("/proc/self/status", "VmRSS"), mib_field("/proc/meminfo", "MemAvailable")),
         }
         stats_overlay.data = "{\\an7\\pos(24,24)\\fs26\\bord2\\shad0\\1c&HFFFFFF&\\3c&H000000&}"

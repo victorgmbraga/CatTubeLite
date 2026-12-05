@@ -705,7 +705,7 @@ fn failed(c: &C, e: &str, y: f32) {
         640.0,
         y + 50.0,
         Align2::CENTER_CENTER,
-        tr(e),
+        &crate::i18n::tr_msg(e),
         20.0,
         theme::text2(),
         Weight::Medium,
@@ -978,7 +978,7 @@ fn draw_search(
                 64.0,
                 470.0,
                 Align2::LEFT_TOP,
-                tr(e),
+                &crate::i18n::tr_msg(e),
                 17.0,
                 theme::text2(),
                 Weight::Medium,
@@ -1186,7 +1186,7 @@ fn draw_settings(c: &C, v: &View, index: usize, on_groups: bool) {
     let quality = tr(&quality_raw).to_string();
     let tools = match v.tools {
         Scan::Done(s) => s.first().cloned().unwrap_or_default(),
-        Scan::Failed(e) => tr(e).into(),
+        Scan::Failed(e) => crate::i18n::tr_msg(e).into_owned(),
         _ => tr("Updating…").into(),
     };
     let mut y = 212.0 - scroll;
@@ -1250,8 +1250,8 @@ fn draw_settings(c: &C, v: &View, index: usize, on_groups: bool) {
                 tr("Subtitle language").into(),
                 String::new(),
                 match p.sub_lang.as_str() {
-                    "pt" => "Português".into(),
-                    "en" => "English".into(),
+                    "pt" => tr("Portuguese").into(),
+                    "en" => tr("English").into(),
                     other => other.into(),
                 },
                 RowKind::Choice,

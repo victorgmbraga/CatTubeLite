@@ -640,6 +640,8 @@ pub struct PlayOptions {
     pub hide_on_back: bool,
     /// Show the performance readout over the video.
     pub stats: bool,
+    /// Interface language of the control bar ("en", "pt").
+    pub lang: String,
     /// `--hwdec` to pass, if any (see [`hwdec_choice`]).
     pub hwdec: Option<String>,
 }
@@ -827,6 +829,9 @@ fn mpv_argv_inner(
         if o.is_live {
             opts.push("cattube_osd-is_live=yes".into());
         }
+    }
+    if o.lang.chars().all(|c| c.is_ascii_alphabetic()) && !o.lang.is_empty() {
+        opts.push(format!("cattube_osd-lang={}", o.lang));
     }
     opts.push(format!(
         "cattube_osd-position_dir={}",
@@ -1468,6 +1473,7 @@ mod tests {
             accent: "7c6cf0".into(),
             hide_on_back: false,
             stats: false,
+            lang: "pt".into(),
             hwdec: None,
         };
         let v = mpv_argv(
@@ -1506,7 +1512,7 @@ mod tests {
             0 => String::new(),
             h => format!(",cattube_osd-max_height={h}"),
         };
-        assert!(v.contains(&format!("--script-opts=ytdl_hook-ytdl_path=/d/yt-dlp,ytdl_hook-try_ytdl_first=yes,ytdl_hook-exclude=googlevideo%.com/,cattube_osd-accent=7c6cf0{cap},cattube_osd-position_dir=/d/positions")));
+        assert!(v.contains(&format!("--script-opts=ytdl_hook-ytdl_path=/d/yt-dlp,ytdl_hook-try_ytdl_first=yes,ytdl_hook-exclude=googlevideo%.com/,cattube_osd-accent=7c6cf0{cap},cattube_osd-lang=pt,cattube_osd-position_dir=/d/positions")));
         assert!(v.contains(&"--ytdl-raw-options=js-runtimes=deno:/d/deno,sub-langs=\"en,en-(?-i:[A-Z]).*,en-orig\",write-subs=,write-auto-subs=,extractor-args=\"youtube:skip=translated_subs\"".to_string()));
         assert!(v.contains(&"--sid=no".to_string()));
         assert!(v.contains(&"--demuxer-max-bytes=256MiB".to_string()));
