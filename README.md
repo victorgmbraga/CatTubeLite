@@ -44,11 +44,11 @@ CatTubeLite is based on upstream CatTube `1.0.4` and introduces these main sets 
 - **Resilient background jobs:** a crashing job no longer takes down its worker, and the screen waiting on it shows an error instead of loading forever.
 
 ### Fewer features
-- **No sign-in:** CatTubeLite never signs in to YouTube and keeps no tokens. The sign-in screen, accounts, Subscriptions, Playlists and Channels tabs, and the Like / Dislike / Subscribe / Watch later actions are gone. A leftover `~/.config/cattube/accounts.conf` from upstream CatTube is ignored; delete it if you no longer need it.
+- **No sign-in:** CatTubeLite never signs in to YouTube and keeps no tokens. The sign-in screen, accounts, the account's Playlists and Channels tabs, and the Like / Dislike / Watch later actions are gone. Subscriptions and Favorites exist, but stay on the TV (see [What it does](#what-it-does)). A leftover `~/.config/cattube/accounts.conf` from upstream CatTube is ignored; delete it if you no longer need it.
 - **No comments, live chat or dislike counts:** the player has no Comments or Chat buttons, and the video menu no longer asks Return YouTube Dislike for counts.
 - **No phone remote:** the YouTube app on a phone can no longer pair with or cast to CatTubeLite. The Link a phone setting, `CATTUBE_CAST_ENABLED_FILE` and the `--remote` service are gone; `--remote`, `--tv-code` and `--pair` now exit with code 2 without opening a window. A leftover `~/.config/cattube/remote.conf` is ignored.
 - **No Arabic:** the interface comes in English or Brazilian Portuguese, and a `language = ar` left in `settings.conf` opens in English. Arabic support is gone entirely: the bundled Noto Sans Arabic font, Arabic shaping and right-to-left layout, and the Arabic keyboard layout. Arabic titles may show as boxes or with letters in the wrong order. In the subtitle language choice, Portuguese takes Arabic's place.
-- **What stays:** Home (YouTube's live streams and popular topics), History (kept on this TV), Search, channel and playlist pages, SponsorBlock and Up next.
+- **What stays:** Home (YouTube's live streams and popular topics), Subscriptions, Favorites and History (kept on this TV), Search, channel and playlist pages, SponsorBlock and Up next.
 
 ## What it does
 
@@ -56,7 +56,9 @@ CatTubeLite is based on upstream CatTube `1.0.4` and introduces these main sets 
 - **Search** with debounced suggestions as you type and recent searches when the box is empty. Results show matching channels first, followed by a paginated grid of videos.
 - **A player made for the remote.** OK shows the controls, Left and Right skip 10 seconds, Up goes to the progress bar. Quality, subtitles and audio tracks are a button away; in this fork videos always play at normal speed and Back closes the player (there is no Stop button), chapters show on the bar, and changing quality keeps your position. Only these controls act on the player: `mpv`'s own keys (volume, the number keys, mouse wheel, and so on) are turned off.
 - **SponsorBlock.** Sponsor segments, intros, outros, reminders and other chosen categories are skipped and marked on the progress bar.
-- **Video menu.** Hold OK on a video to see its views and date, start over or open the channel.
+- **Video menu.** Hold OK on a video (or press F2) to see its views and date, start over, add it to your favorites, open the channel or subscribe to it.
+- **Subscriptions without an account.** Subscribe to a channel from a video's menu, a channel's menu, or the **Subscribe** button at the top of its page (press Up from the first row). The Subscriptions tab shows your channels and, under them, their latest videos, newest first (no Shorts). The list stays on the TV, in `subscriptions.conf`: nothing goes to a YouTube account. To show the videos, the app asks for each channel's public feed (`/feeds/videos.xml`) without an account or cookies, as opening a channel's page does; a channel is asked again only after 15 minutes, and what it said is kept in the cache.
+- **Favorites.** **Add to favorites** in the video menu keeps a video on the Favorites tab, newest first. They stay on the TV, in `favorites.conf`.
 - **Up next.** Plays the next video after a short countdown, loops, or stops — configurable in Settings.
 - **History & resume.** Tracks watched videos and resumes where you left off.
 - **Mouse support.** Hover to focus, click to open.
@@ -167,7 +169,7 @@ To see hardware decoding, dropped frames and memory over the video, turn on **Se
 
 | Option | What it does |
 |---|---|
-| `--section NAME` | open on `home`, `history` or `search` |
+| `--section NAME` | open on `home`, `subscriptions`, `favorites`, `history` or `search` |
 | `--play VIDEO_ID` | play one video, then close |
 | `--feed home` | print Home's videos (for a TV home screen); other lists exit with code 2 |
 | `--stop` | close the player |
@@ -176,10 +178,10 @@ To see hardware decoding, dropped frames and memory over the video, turn on **Se
 ## Your files
 
 - `~/.config/cattube/` — settings.
-- `~/.local/share/cattube/` — `yt-dlp` (and its unpacked copy `yt-dlp.d` with the `yt-dlp-unpacked` launcher), `deno`, watch history, playback checkpoints, `positions.conf` and recent searches. Live streams keep no position: they always start where the stream is now.
+- `~/.local/share/cattube/` — `yt-dlp` (and its unpacked copy `yt-dlp.d` with the `yt-dlp-unpacked` launcher), `deno`, watch history, playback checkpoints, `positions.conf`, recent searches, favorites (`favorites.conf`) and subscriptions (`subscriptions.conf`). The last two exist only here: keep a copy of them to take them to another TV. Live streams keep no position: they always start where the stream is now.
 - `~/.cache/cattube/` — cached thumbnails (auto-pruned).
 
-The cache folder also keeps `home.txt`, the last Home: it shows at once on the next start (if under a week old and for the same language and country) while a fresh one loads, and stays if that fails.
+The cache folder also keeps `home.txt`, the last Home: it shows at once on the next start (if under a week old and for the same language and country) while a fresh one loads, and stays if that fails. It also keeps `subscriptions.txt`, the latest videos of each channel subscribed to: a channel that does not answer keeps showing what it had.
 
 ## Credits & thanks
 

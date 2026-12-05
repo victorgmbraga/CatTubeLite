@@ -122,6 +122,29 @@ pub fn translate(text: &str) -> &str {
         "Could not save playback positions" => "Não foi possível salvar as posições de reprodução",
         "Could not start the player" => "Não foi possível iniciar o player",
         "Could not resolve video streams" => "Não foi possível obter os fluxos do vídeo",
+        "Subscriptions" => "Inscrições",
+        "Favorites" => "Favoritos",
+        "Open" => "Abrir",
+        "Add to favorites" => "Adicionar aos favoritos",
+        "Remove from favorites" => "Remover dos favoritos",
+        "Subscribe" => "Inscrever-se",
+        "Unsubscribe" => "Cancelar inscrição",
+        "Subscribed" => "Inscrito",
+        "Added to favorites" => "Adicionado aos favoritos",
+        "Removed from favorites" => "Removido dos favoritos",
+        "Subscribed to the channel" => "Você se inscreveu no canal",
+        "Unsubscribed from the channel" => "Inscrição no canal cancelada",
+        "No subscriptions yet" => "Nenhuma inscrição ainda",
+        "Hold OK on a video, or press Up on a channel's page, to subscribe" => {
+            "Segure OK em um vídeo, ou aperte para cima na página de um canal, para se inscrever"
+        }
+        "No favorites yet" => "Nenhum favorito ainda",
+        "Hold OK on a video to add it here" => "Segure OK em um vídeo para adicioná-lo aqui",
+        "Latest videos" => "Vídeos mais recentes",
+        "Saved videos" => "Vídeos salvos",
+        "Latest video" => "Último vídeo",
+        "Could not save the favorites" => "Não foi possível salvar os favoritos",
+        "Could not save the subscriptions" => "Não foi possível salvar as inscrições",
         _ => text,
     }
 }

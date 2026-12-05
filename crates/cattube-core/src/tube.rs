@@ -4,34 +4,49 @@
 //! methods. Drawing lives in the app's `ui/tube.rs`.
 //!
 //! ```text
-//! Browse     tabs: Home · History · Search, rows of tiles under them
-//!            (Up from the first row: the tabs, then the Settings button)
-//! Page       a channel or a playlist, rows of tiles
+//! Browse     tabs: Home · Subscriptions · Favorites · History · Search,
+//!            rows of tiles under them (Up from the first row: the tabs,
+//!            then the Settings button)
+//! Page       a channel or a playlist, rows of tiles (Up from a channel's
+//!            first row: its Subscribe button)
 //! Search     keyboard and suggestions, then result rows
-//! Menu       a video's options: Play, Start over, Go to channel
+//! Menu       a video's options: Play, Start over, Add to favorites, Go to
+//!            channel, Subscribe
 //! Settings   quality, playback, SponsorBlock, about
 //! ```
 
 use crate::input::Action;
+use crate::library::{self, Channel, Library};
 use crate::osk::{Edge, Osk, OskEvent};
 use crate::scan::Scan;
 use crate::youtube::{Details, Kind, Page, Shelf, Tile, feeds};
 
 /// The tabs, in order. CatTubeLite has no YouTube sign-in: Home shows
-/// YouTube's signed-out picks, History what was watched on this TV.
+/// YouTube's signed-out picks; Subscriptions, Favorites and History are
+/// kept on this TV.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Section {
     Home,
+    Subscriptions,
+    Favorites,
     History,
     Search,
 }
 
 impl Section {
-    pub const ALL: [Section; 3] = [Section::Home, Section::History, Section::Search];
+    pub const ALL: [Section; 5] = [
+        Section::Home,
+        Section::Subscriptions,
+        Section::Favorites,
+        Section::History,
+        Section::Search,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Home => "Home",
+            Self::Subscriptions => "Subscriptions",
+            Self::Favorites => "Favorites",
             Self::History => "History",
             Self::Search => "Search",
         }
@@ -40,6 +55,8 @@ impl Section {
     pub fn browse_id(self) -> Option<&'static str> {
         match self {
             Self::Home => Some(feeds::HOME),
+            Self::Subscriptions => Some(feeds::SUBSCRIPTIONS),
+            Self::Favorites => Some(feeds::FAVORITES),
             Self::History => Some(feeds::HISTORY),
             Self::Search => None,
         }
@@ -51,7 +68,13 @@ impl Section {
 pub enum MenuItem {
     Play,
     StartOver,
+    /// A channel's or a playlist's page.
+    Open,
+    /// Add to the favourites (`true`: it is one; take it out).
+    Favorite(bool),
     Channel,
+    /// Subscribe to the channel (`true`: subscribed; unsubscribe).
+    Subscribe(bool),
 }
 
 impl MenuItem {
@@ -59,19 +82,55 @@ impl MenuItem {
         match self {
             Self::Play => "Play",
             Self::StartOver => "Start over",
+            Self::Open => "Open",
+            Self::Favorite(false) => "Add to favorites",
+            Self::Favorite(true) => "Remove from favorites",
             Self::Channel => "Go to channel",
+            Self::Subscribe(false) => "Subscribe",
+            Self::Subscribe(true) => "Unsubscribe",
         }
     }
 }
 
-/// The menu's entries (resumable or not).
-pub fn menu_items(resumable: bool) -> Vec<MenuItem> {
-    let mut v = vec![MenuItem::Play];
-    if resumable {
-        v.push(MenuItem::StartOver);
+/// The menu's entries for a tile: a video (resumable or not, a favourite
+/// or not), a channel or a playlist. `subscribed`: to the tile's channel.
+pub fn menu_items(tile: &Tile, resumable: bool, favorite: bool, subscribed: bool) -> Vec<MenuItem> {
+    match tile.kind {
+        Kind::Channel => vec![MenuItem::Open, MenuItem::Subscribe(subscribed)],
+        Kind::Playlist => vec![MenuItem::Open, MenuItem::Channel],
+        _ => {
+            let mut v = vec![MenuItem::Play];
+            if resumable {
+                v.push(MenuItem::StartOver);
+            }
+            v.extend([
+                MenuItem::Favorite(favorite),
+                MenuItem::Channel,
+                MenuItem::Subscribe(subscribed),
+            ]);
+            v
+        }
     }
-    v.push(MenuItem::Channel);
-    v
+}
+
+/// The channel a menu is about: the tile itself, or the video's channel
+/// (from its details once they come, else from the tile).
+pub fn menu_channel(tile: &Tile, details: &Scan<Details>) -> Channel {
+    if tile.kind == Kind::Channel {
+        return Channel {
+            id: tile.id.clone(),
+            name: tile.title.clone(),
+            avatar: tile.thumb.clone(),
+        };
+    }
+    let d = details.items().first();
+    let pick =
+        |from: Option<&String>, or: &String| from.filter(|s| !s.is_empty()).unwrap_or(or).clone();
+    Channel {
+        id: pick(d.map(|d| &d.channel_id), &tile.channel_id),
+        name: pick(d.map(|d| &d.channel), &tile.byline),
+        avatar: d.map(|d| d.channel_thumb.clone()).unwrap_or_default(),
+    }
 }
 
 /// Settings rows.
@@ -182,6 +241,8 @@ pub enum Screen {
         page: Scan<Page>,
         row: usize,
         cols: Vec<usize>,
+        /// A channel's Subscribe button has focus (above the rows).
+        top: bool,
     },
     Search {
         osk: Box<Osk>,
@@ -237,6 +298,10 @@ pub enum Effect {
     Toast(String),
     /// Back to the video playing behind (the Now playing bar).
     ShowPlayer,
+    /// The favourites changed: write `Tube::library`'s list.
+    SaveFavorites,
+    /// The subscriptions changed: write `Tube::library`'s list.
+    SaveSubscriptions,
 }
 
 /// What the app knows that the screens need.
@@ -265,6 +330,8 @@ pub struct Tube {
     /// What was searched lately, newest first: shown in Search while the
     /// box is empty.
     pub recent: Vec<String>,
+    /// Favourite videos and channels subscribed to (kept on this TV).
+    pub library: Library,
 }
 
 /// How many recent searches are kept.
@@ -294,6 +361,7 @@ impl Tube {
             now_playing: false,
             error: None,
             recent: Vec::new(),
+            library: Library::default(),
         };
         let eff = t.select(Section::Home);
         (t, eff)
@@ -336,6 +404,17 @@ impl Tube {
             return vec![];
         }
         let id = s.browse_id().unwrap_or_default().to_string();
+        // Favorites are all here; Subscriptions without channels too.
+        if s == Section::Favorites {
+            let page = library::favorites_page(&self.library.favorites);
+            self.pages.insert(id, Scan::Done(vec![page]));
+            return vec![];
+        }
+        if s == Section::Subscriptions && self.library.channels.is_empty() {
+            let page = library::subscriptions_page(&[], &Default::default(), 0, &NO_WORDS);
+            self.pages.insert(id, Scan::Done(vec![page]));
+            return vec![];
+        }
         match self.pages.get(&id) {
             Some(Scan::Done(_)) | Some(Scan::Busy) => vec![],
             _ => {
@@ -384,6 +463,14 @@ impl Tube {
             {
                 self.section = Section::Home;
             }
+            // Back on a tab left without videos (emptied meanwhile): the tabs.
+            if matches!(self.stack.last(), Some(Screen::Browse))
+                && !self.now_playing
+                && matches!(self.current(), Some(Scan::Done(_)))
+                && !self.has_rows()
+            {
+                self.header = true;
+            }
             return vec![];
         }
         if self.header {
@@ -418,8 +505,58 @@ impl Tube {
             page: Scan::Busy,
             row: 0,
             cols: Vec::new(),
+            top: false,
         });
         vec![Effect::Load(browse_id)]
+    }
+
+    /// The Favorites tab again (a favourite was added or taken out),
+    /// keeping the selected video.
+    pub fn refresh_favorites(&mut self) {
+        if self.pages.contains_key(feeds::FAVORITES) {
+            let page = library::favorites_page(&self.library.favorites);
+            self.replace_page(feeds::FAVORITES, Ok(page));
+        }
+    }
+
+    /// Subscribe to a channel, or unsubscribe.
+    fn toggle_subscription(&mut self, channel: Channel) -> Vec<Effect> {
+        if !library::is_channel_id(&channel.id) {
+            return vec![Effect::Toast("No channel for this one".into())];
+        }
+        let on = self.library.toggle_subscription(&channel);
+        let mut v = vec![
+            Effect::Toast(
+                if on {
+                    "Subscribed to the channel"
+                } else {
+                    "Unsubscribed from the channel"
+                }
+                .into(),
+            ),
+            Effect::SaveSubscriptions,
+        ];
+        v.extend(self.subscriptions_changed());
+        v
+    }
+
+    /// The channels changed: the Subscriptions tab, once loaded, is built
+    /// again (it stays on screen meanwhile, unless it was empty).
+    pub fn subscriptions_changed(&mut self) -> Vec<Effect> {
+        let id = feeds::SUBSCRIPTIONS;
+        let Some(scan) = self.pages.get(id) else {
+            return vec![];
+        };
+        if self.library.channels.is_empty() {
+            let page = library::subscriptions_page(&[], &Default::default(), 0, &NO_WORDS);
+            self.replace_page(id, Ok(page));
+            return vec![];
+        }
+        let shown = scan.items().first().is_some_and(|p| !p.shelves.is_empty());
+        if !shown {
+            self.pages.insert(id.to_string(), Scan::Busy);
+        }
+        vec![Effect::Load(id.to_string())]
     }
 
     fn open_menu(&mut self, tile: Tile) -> Vec<Effect> {
@@ -466,7 +603,12 @@ impl Tube {
                     .current()
                     .and_then(|p| p.items().first())
                     .map(|p| (p, self.row)),
-                Some(Screen::Page { page, row, .. }) => page.items().first().map(|p| (p, *row)),
+                Some(Screen::Page {
+                    page,
+                    row,
+                    top: false,
+                    ..
+                }) => page.items().first().map(|p| (p, *row)),
                 Some(Screen::Search {
                     results,
                     row,
@@ -498,8 +640,31 @@ impl Tube {
                 row,
                 cols,
                 browse_id,
+                top,
             } => {
                 let id = browse_id.clone();
+                // A channel's Subscribe button: OK subscribes or
+                // unsubscribes, Down goes back to the rows.
+                if *top {
+                    let loaded = page.items().first().cloned();
+                    match action {
+                        Action::Back => return self.back(),
+                        Action::Down if loaded.as_ref().is_some_and(|p| !p.shelves.is_empty()) => {
+                            *top = false
+                        }
+                        Action::Ok | Action::OkLong => {
+                            if let Some(p) = loaded {
+                                return self.toggle_subscription(Channel {
+                                    id,
+                                    name: p.title,
+                                    avatar: p.avatar,
+                                });
+                            }
+                        }
+                        _ => {}
+                    }
+                    return vec![];
+                }
                 match action {
                     Action::Back => self.back(),
                     Action::Ok if matches!(page, Scan::Failed(_)) => {
@@ -517,6 +682,10 @@ impl Tube {
                                 browse_id: id,
                                 token: tok,
                             }],
+                            RowMove::Up if library::is_channel_id(&id) => {
+                                *top = true;
+                                vec![]
+                            }
                             RowMove::Up | RowMove::None => vec![],
                         }
                     }
@@ -658,7 +827,13 @@ impl Tube {
                 details,
                 index,
             } => {
-                let items = menu_items(resumable(&tile.id));
+                let channel = menu_channel(tile, details);
+                let items = menu_items(
+                    tile,
+                    resumable(&tile.id),
+                    self.library.is_favorite(&tile.id),
+                    self.library.is_subscribed(&channel.id),
+                );
                 match action {
                     Action::Back => self.back(),
                     Action::Up => {
@@ -671,12 +846,6 @@ impl Tube {
                     }
                     Action::Ok | Action::OkLong => {
                         let tile = tile.clone();
-                        let channel = details
-                            .items()
-                            .first()
-                            .map(|d| d.channel_id.clone())
-                            .filter(|c| !c.is_empty())
-                            .unwrap_or_else(|| tile.channel_id.clone());
                         let item = items.get(*index).copied();
                         self.stack.pop();
                         match item {
@@ -688,12 +857,38 @@ impl Tube {
                                 tile: Box::new(tile),
                                 from_start: true,
                             }],
-                            Some(MenuItem::Channel) if !channel.is_empty() => {
-                                self.open_page(channel)
+                            Some(MenuItem::Open) => self.open_tile(tile),
+                            Some(MenuItem::Favorite(_)) => {
+                                // The channel's own name, not the card's
+                                // line ("Chan • 72K watching").
+                                let mut tile = tile;
+                                if !channel.name.is_empty() {
+                                    tile.byline = channel.name.clone();
+                                }
+                                if tile.channel_id.is_empty() {
+                                    tile.channel_id = channel.id.clone();
+                                }
+                                let on = self.library.toggle_favorite(&tile);
+                                self.refresh_favorites();
+                                vec![
+                                    Effect::Toast(
+                                        if on {
+                                            "Added to favorites"
+                                        } else {
+                                            "Removed from favorites"
+                                        }
+                                        .into(),
+                                    ),
+                                    Effect::SaveFavorites,
+                                ]
+                            }
+                            Some(MenuItem::Channel) if !channel.id.is_empty() => {
+                                self.open_page(channel.id)
                             }
                             Some(MenuItem::Channel) => {
                                 vec![Effect::Toast("No channel for this one".into())]
                             }
+                            Some(MenuItem::Subscribe(_)) => self.toggle_subscription(channel),
                             None => vec![],
                         }
                     }
@@ -911,22 +1106,35 @@ impl Tube {
             Ok(p) => Scan::Done(vec![p]),
             Err(e) => Scan::Failed(e),
         };
+        let empty = scan.items().first().is_none_or(|p| p.shelves.is_empty());
         for s in &mut self.stack {
             if let Screen::Page {
-                browse_id: b, page, ..
+                browse_id: b,
+                page,
+                top,
+                ..
             } = s
                 && b == browse_id
             {
                 *page = scan.clone();
+                // A channel without videos: its Subscribe button.
+                if matches!(page, Scan::Done(_)) && empty && library::is_channel_id(b) {
+                    *top = true;
+                }
             }
         }
         if Section::ALL
             .iter()
             .any(|s| s.browse_id() == Some(browse_id))
         {
-            let empty = scan.items().first().is_none_or(|p| p.shelves.is_empty());
             self.pages.insert(browse_id.to_string(), scan);
-            if self.section.browse_id() == Some(browse_id) && empty && !self.now_playing {
+            // Nothing to focus on the tab on screen: the tabs. (A tab
+            // emptied under a channel's page waits for Back.)
+            if self.section.browse_id() == Some(browse_id)
+                && empty
+                && !self.now_playing
+                && matches!(self.stack.last(), Some(Screen::Browse))
+            {
                 self.header = true;
             }
         }
@@ -1115,6 +1323,13 @@ impl Tube {
     }
 }
 
+/// No words for the numbers: an empty Subscriptions tab has none.
+const NO_WORDS: library::FeedWords<'static> = library::FeedWords {
+    views: &|_| String::new(),
+    ago: &|_| String::new(),
+    latest: "",
+};
+
 /// Search's place in the top bar.
 fn search_tab() -> usize {
     Section::ALL
@@ -1178,6 +1393,7 @@ pub fn search_layout(found: &[Tile], more: Option<String>) -> Page {
         title: String::new(),
         shelves,
         continuation: more,
+        ..Page::default()
     }
 }
 
@@ -1429,13 +1645,19 @@ mod tests {
     fn tabs_load_once() {
         assert_eq!(
             Section::ALL,
-            [Section::Home, Section::History, Section::Search]
+            [
+                Section::Home,
+                Section::Subscriptions,
+                Section::Favorites,
+                Section::History,
+                Section::Search
+            ]
         );
         let (mut t, _) = Tube::open();
         t.on_page("FEwhat_to_watch", ok(Page::default()));
         assert!(t.header);
         // History loads, and only once.
-        t.header_index = 1;
+        t.header_index = 3;
         assert_eq!(
             t.handle(Ok, IN, &no),
             vec![Effect::Load("FEhistory".into())]
@@ -1491,14 +1713,251 @@ mod tests {
                 ..Details::default()
             }),
         );
-        for _ in 0..5 {
+        // Play, Start over, Add to favorites, Go to channel, Subscribe.
+        for _ in 0..3 {
             t.handle(Down, IN, &resumable);
         }
         assert_eq!(
             t.handle(Ok, IN, &resumable),
             vec![Effect::Load("UCchan".into())]
         );
-        assert_eq!(menu_items(false), vec![MenuItem::Play, MenuItem::Channel]);
+        let v = tile("aaaaaaaaaaa", Kind::Video);
+        assert_eq!(
+            menu_items(&v, false, true, false),
+            vec![
+                MenuItem::Play,
+                MenuItem::Favorite(true),
+                MenuItem::Channel,
+                MenuItem::Subscribe(false)
+            ]
+        );
+        assert_eq!(
+            menu_items(&tile("UCxyz", Kind::Channel), false, false, true),
+            vec![MenuItem::Open, MenuItem::Subscribe(true)]
+        );
+        assert_eq!(
+            menu_items(&tile("PLabc", Kind::Playlist), true, false, false),
+            vec![MenuItem::Open, MenuItem::Channel]
+        );
+    }
+
+    const CHAN: &str = "UCaaaaaaaaaaaaaaaaaaaaaa";
+
+    /// Hold OK on the focused tile, go down to `item`, press OK.
+    fn pick(t: &mut Tube, item: MenuItem) -> Vec<Effect> {
+        let mut eff = t.handle(OkLong, IN, &no);
+        let Some(Screen::Menu { tile, details, .. }) = t.screen() else {
+            panic!("no menu");
+        };
+        let ch = menu_channel(tile, details);
+        let items = menu_items(
+            tile,
+            false,
+            t.library.is_favorite(&tile.id),
+            t.library.is_subscribed(&ch.id),
+        );
+        let at = items.iter().position(|i| *i == item).expect("in the menu");
+        for _ in 0..at {
+            t.handle(Down, IN, &no);
+        }
+        eff.extend(t.handle(Ok, IN, &no));
+        eff
+    }
+
+    fn open_tab(t: &mut Tube, s: Section) -> Vec<Effect> {
+        t.header = true;
+        t.header_index = Section::ALL.iter().position(|x| *x == s).unwrap();
+        t.handle(Ok, IN, &no)
+    }
+
+    #[test]
+    fn favorites_from_the_menu_and_their_tab() {
+        let (mut t, _) = Tube::open();
+        t.on_page(
+            "FEwhat_to_watch",
+            ok(page(&[&["aaaaaaaaaaa", "bbbbbbbbbbb"]])),
+        );
+        // The tab is built here, without asking anyone.
+        assert!(open_tab(&mut t, Section::Favorites).is_empty());
+        assert!(t.header, "empty: the tabs keep the focus");
+        open_tab(&mut t, Section::Home);
+        t.handle(Right, IN, &no);
+        let eff = pick(&mut t, MenuItem::Favorite(false));
+        assert_eq!(
+            eff[1..],
+            [
+                Effect::Toast("Added to favorites".into()),
+                Effect::SaveFavorites
+            ]
+        );
+        assert!(t.library.is_favorite("bbbbbbbbbbb"));
+        // Already on the tab's page: it shows at once.
+        open_tab(&mut t, Section::Favorites);
+        assert!(!t.header);
+        assert_eq!(t.focused().unwrap().id, "bbbbbbbbbbb");
+        // Out again from the tab: the tab empties.
+        let eff = pick(&mut t, MenuItem::Favorite(true));
+        assert!(eff.contains(&Effect::SaveFavorites));
+        assert!(t.library.favorites.is_empty());
+        assert!(t.header);
+        assert!(t.current().unwrap().items()[0].shelves.is_empty());
+    }
+
+    #[test]
+    fn subscriptions_from_the_menu() {
+        let (mut t, _) = Tube::open();
+        let mut p = page(&[&["aaaaaaaaaaa"]]);
+        p.shelves[0].tiles[0].channel_id = CHAN.into();
+        p.shelves[0].tiles[0].byline = "From the tile".into();
+        t.on_page("FEwhat_to_watch", ok(p));
+        // Without channels the tab is empty at once.
+        assert!(open_tab(&mut t, Section::Subscriptions).is_empty());
+        open_tab(&mut t, Section::Home);
+        // The details name the channel better than the tile.
+        t.handle(OkLong, IN, &no);
+        t.on_details(
+            "aaaaaaaaaaa",
+            ok(Details {
+                channel: "The Channel".into(),
+                channel_id: CHAN.into(),
+                channel_thumb: "https://yt3/a.jpg".into(),
+                ..Details::default()
+            }),
+        );
+        t.handle(Back, IN, &no);
+        // (the details are asked again, and come again)
+        let eff = t.handle(OkLong, IN, &no);
+        assert_eq!(eff, vec![Effect::Details("aaaaaaaaaaa".into())]);
+        t.on_details(
+            "aaaaaaaaaaa",
+            ok(Details {
+                channel: "The Channel".into(),
+                channel_id: CHAN.into(),
+                channel_thumb: "https://yt3/a.jpg".into(),
+                ..Details::default()
+            }),
+        );
+        for _ in 0..3 {
+            t.handle(Down, IN, &no);
+        }
+        let eff = t.handle(Ok, IN, &no);
+        assert_eq!(
+            eff,
+            [
+                Effect::Toast("Subscribed to the channel".into()),
+                Effect::SaveSubscriptions,
+                Effect::Load(feeds::SUBSCRIPTIONS.into())
+            ],
+            "the tab (seen, empty) loads again"
+        );
+        assert_eq!(
+            t.library.channels,
+            [Channel {
+                id: CHAN.into(),
+                name: "The Channel".into(),
+                avatar: "https://yt3/a.jpg".into()
+            }]
+        );
+        // Opened while it loads: no second request.
+        assert!(matches!(
+            t.pages.get(feeds::SUBSCRIPTIONS),
+            Some(Scan::Busy)
+        ));
+        assert!(open_tab(&mut t, Section::Subscriptions).is_empty());
+        let mut subs = page(&[&["ccccccccccc"]]);
+        subs.shelves.insert(
+            0,
+            Shelf {
+                title: CHANNELS_ROW.into(),
+                tiles: vec![t.library.channels[0].tile()],
+                ..Shelf::default()
+            },
+        );
+        t.on_page(feeds::SUBSCRIPTIONS, ok(subs));
+        // Unsubscribing from the channels row: the tab is emptied here.
+        t.handle(Down, IN, &no);
+        assert_eq!(t.focused().unwrap().id, CHAN);
+        let eff = pick(&mut t, MenuItem::Subscribe(true));
+        assert!(eff.contains(&Effect::SaveSubscriptions));
+        assert!(t.library.channels.is_empty());
+        assert!(t.current().unwrap().items()[0].shelves.is_empty());
+        // A video without a known channel: nothing to subscribe to.
+        let (mut t, _) = Tube::open();
+        t.on_page("FEwhat_to_watch", ok(page(&[&["aaaaaaaaaaa"]])));
+        t.library.channels.clear();
+        let mut v = tile("bbbbbbbbbbb", Kind::Video);
+        v.channel_id.clear();
+        t.pages.insert(
+            "FEwhat_to_watch".into(),
+            Scan::Done(vec![Page {
+                shelves: vec![Shelf {
+                    tiles: vec![v],
+                    ..Shelf::default()
+                }],
+                ..Page::default()
+            }]),
+        );
+        let eff = pick(&mut t, MenuItem::Subscribe(false));
+        assert_eq!(eff[1..], [Effect::Toast("No channel for this one".into())]);
+    }
+
+    #[test]
+    fn a_channel_page_has_a_subscribe_button_above_its_rows() {
+        let (mut t, _) = Tube::open();
+        t.open_page(CHAN.into());
+        let mut p = page(&[&["aaaaaaaaaaa", "bbbbbbbbbbb"]]);
+        p.title = "Alpha".into();
+        p.avatar = "https://yt3/alpha.jpg".into();
+        t.on_page(CHAN, ok(p));
+        let top = |t: &Tube| matches!(t.screen(), Some(Screen::Page { top: true, .. }));
+        assert!(!top(&t));
+        t.handle(Up, IN, &no);
+        assert!(top(&t));
+        // Down: the rows again (not the Now playing bar).
+        t.handle(Down, PLAYING, &no);
+        assert!(!top(&t) && !t.now_playing);
+        t.handle(Up, IN, &no);
+        let eff = t.handle(Ok, IN, &no);
+        assert_eq!(
+            eff,
+            [
+                Effect::Toast("Subscribed to the channel".into()),
+                Effect::SaveSubscriptions
+            ]
+        );
+        assert_eq!(t.library.channels[0].name, "Alpha");
+        assert_eq!(t.library.channels[0].avatar, "https://yt3/alpha.jpg");
+        t.handle(Ok, IN, &no);
+        assert!(t.library.channels.is_empty());
+        // The Subscriptions tab, emptied under this page, leaves its rows
+        // in focus here; Back on the empty tab goes to the tabs.
+        t.pages.insert(
+            feeds::SUBSCRIPTIONS.into(),
+            Scan::Done(vec![page(&[&["eeeeeeeeeee"]])]),
+        );
+        t.section = Section::Subscriptions;
+        t.handle(Up, IN, &no);
+        t.handle(Ok, IN, &no);
+        t.handle(Ok, IN, &no);
+        assert!(t.library.channels.is_empty());
+        assert!(!t.header);
+        t.handle(Down, IN, &no);
+        assert_eq!(t.focused().unwrap().id, "aaaaaaaaaaa");
+        t.handle(Back, IN, &no);
+        assert!(t.header);
+        t.open_page(CHAN.into());
+        t.on_page(CHAN, ok(page(&[&["aaaaaaaaaaa"]])));
+        // A playlist has no button; a channel without videos starts on it.
+        t.handle(Back, IN, &no);
+        t.open_page("VLPLabc".into());
+        t.on_page("VLPLabc", ok(page(&[&["ddddddddddd"]])));
+        t.handle(Up, IN, &no);
+        assert!(!top(&t));
+        t.open_page("UCbbbbbbbbbbbbbbbbbbbbbb".into());
+        t.on_page("UCbbbbbbbbbbbbbbbbbbbbbb", ok(Page::default()));
+        assert!(top(&t));
+        assert!(t.handle(Down, IN, &no).is_empty());
+        assert!(top(&t), "no rows to go to");
     }
 
     #[test]

@@ -15,6 +15,12 @@ fn clean(s: &str) -> String {
 }
 
 pub fn parse(text: &str) -> Vec<Tile> {
+    parse_tiles(text, KEEP)
+}
+
+/// Video lines in this file's format (Favorites keeps the same lines),
+/// at most `limit` of them.
+pub fn parse_tiles(text: &str, limit: usize) -> Vec<Tile> {
     text.lines()
         .filter_map(|l| {
             let f: Vec<&str> = l.split('\t').collect();
@@ -42,7 +48,7 @@ pub fn parse(text: &str) -> Vec<Tile> {
                 ..Tile::default()
             })
         })
-        .take(KEEP)
+        .take(limit)
         .collect()
 }
 
@@ -121,7 +127,7 @@ pub fn page(list: &[Tile]) -> Page {
                 ..Shelf::default()
             })
             .collect(),
-        continuation: None,
+        ..Page::default()
     }
 }
 
