@@ -525,25 +525,22 @@ pub fn toast<H: Copy>(c: &Canvas<H>, text: &str, alpha: f32) {
     if alpha <= 0.01 {
         return;
     }
+    // It fades as a whole: with theme::FLAT the colours are solid, so a
+    // lower alpha in each of them would only turn the toast black.
+    let c = &c.opacity(alpha);
     let w = (c.text_width(text, 15.0, Weight::Medium) + 64.0).min(1000.0);
     let rect = c.r(640.0 - w / 2.0, 632.0, w, 48.0);
-    let a = |v: f32| (alpha * v) as u8;
-    c.shadow(rect, 24.0, 10.0, 30.0, theme::rgba(theme::BLACK, a(120.0)));
-    c.fill(rect, 24.0, theme::rgba((28, 30, 42), a(240.0)));
-    c.outline(rect, 24.0, 1.0, theme::rgba(theme::WHITE, a(36.0)));
-    c.circle(
-        640.0 - w / 2.0 + 26.0,
-        656.0,
-        4.0,
-        theme::accent_a(a(255.0)),
-    );
+    c.shadow(rect, 24.0, 10.0, 30.0, theme::rgba(theme::BLACK, 120));
+    c.fill(rect, 24.0, theme::rgba((28, 30, 42), 240));
+    c.outline(rect, 24.0, 1.0, theme::rgba(theme::WHITE, 36));
+    c.circle(640.0 - w / 2.0 + 26.0, 656.0, 4.0, theme::accent());
     c.text(
         640.0 - w / 2.0 + 40.0,
         656.0,
         Align2::LEFT_CENTER,
         &c.fit(text, w - 56.0, 15.0, Weight::Medium),
         15.0,
-        theme::rgba(theme::INK, a(255.0)),
+        theme::rgb(theme::INK),
         Weight::Medium,
     );
 }
@@ -740,14 +737,13 @@ pub fn keyboard<H: Copy>(
 /// player's, in `cattube-osd.lua`).
 pub fn spinner<H: Copy>(c: &Canvas<H>, x: f32, y: f32, r: f32, now: f64) {
     use std::f32::consts::TAU;
-    use std::time::Duration;
-    let interval = if c.reduce_motion { 100 } else { 33 };
-    c.ctx.request_repaint_after(Duration::from_millis(interval));
+    // Every display frame (vsync: 60 per second on a TV).
+    c.ctx.request_repaint();
     let t = now as f32;
     let stroke = (r * 0.2).max(2.5);
     let spin = (t * 5.2) % TAU;
     let len = 1.2 + 1.8 * (0.5 + 0.5 * (t * 2.6).sin());
-    let steps = if c.reduce_motion { 16 } else { 40 };
+    let steps = if c.low_power { 16 } else { 40 };
     let pts: Vec<(f32, f32)> = (0..=steps)
         .map(|i| {
             let a = spin + len * i as f32 / steps as f32;
@@ -794,6 +790,30 @@ pub fn title<H: Copy>(c: &Canvas<H>, x: f32, y: f32, text: &str, size: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_spinner_asks_for_every_display_frame_on_low_power_boxes() {
+        use eframe::egui;
+        let ctx = egui::Context::default();
+        let full = ctx.run_ui(
+            egui::RawInput {
+                time: Some(0.0),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 720.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                let mut c: Canvas<u8> = Canvas::new(ui, 0);
+                c.low_power = true;
+                spinner(&c, 640.0, 360.0, 20.0, 0.0);
+            },
+        );
+        let next = full.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        full.drop_without_applying_deltas();
+        assert_eq!(next, std::time::Duration::ZERO);
+    }
 
     #[test]
     fn focus_colors_preserve_translucent_endpoints() {

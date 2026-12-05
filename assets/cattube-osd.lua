@@ -1181,11 +1181,6 @@ local function related_move()
     pan.target = first
     fx.target = (related.index - 1) % RCOLS * (RW + RGAP)
     fy.target = row * RSTEP
-    if opts.low_power then
-        related_scroll = first
-        pan.value, fx.value, fy.value = pan.target, fx.target, fy.target
-        return
-    end
     if related_timer then return end
     if math.abs(pan.value - pan.target) < 0.0004
         and math.abs(fx.value - fx.target) < 0.2 and math.abs(fy.value - fy.target) < 0.2 then return end
@@ -1550,7 +1545,7 @@ local function loading(on)
     if on then
         if not loading_timer then
             loading_since = mp.get_time()
-            loading_timer = mp.add_periodic_timer(opts.low_power and 0.1 or 1 / 30, draw_loading)
+            loading_timer = mp.add_periodic_timer(1 / 60, draw_loading)
         end
         draw_loading()
     else

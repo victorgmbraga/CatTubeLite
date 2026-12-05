@@ -73,7 +73,10 @@ pub struct Canvas<H: Copy = ()> {
     /// Screen points per design unit.
     pub s: f32,
     pub screen: Rect,
-    pub reduce_motion: bool,
+    /// Fewer vertices in curves (rounded corners, the spinner) on low-power
+    /// boxes. Motion is the same everywhere: it follows the clock, one step
+    /// per display frame.
+    pub low_power: bool,
     hits: Rc<RefCell<Vec<(Rect, H)>>>,
     interactive: bool,
 }
@@ -96,7 +99,7 @@ impl<H: Copy> Canvas<H> {
             origin,
             s,
             screen,
-            reduce_motion: false,
+            low_power: false,
             hits: Rc::new(RefCell::new(Vec::new())),
             interactive: true,
         }
@@ -524,9 +527,6 @@ impl<H: Copy> Canvas<H> {
     /// focused app's name, a page's tiles). Unlike [`Self::anim`], whose
     /// first value is already the target.
     pub fn appear(&self, id: impl std::hash::Hash + std::fmt::Debug, secs: f32) -> f32 {
-        if self.reduce_motion {
-            return 1.0;
-        }
         let id = egui::Id::new(("appear", id));
         let now = self.ctx.input(|i| i.time);
         let frame = self.ctx.cumulative_frame_nr();
@@ -548,9 +548,6 @@ impl<H: Copy> Canvas<H> {
 
     /// Focus and scrolling retain their velocity during repeated input.
     pub fn anim(&self, id: impl std::hash::Hash + std::fmt::Debug, target: f32) -> f32 {
-        if self.reduce_motion {
-            return target;
-        }
         let id = egui::Id::new(("motion", id));
         let now = self.ctx.input(|i| i.time);
         let (value, _, moving) = self.ctx.data_mut(|d| {
@@ -569,9 +566,6 @@ impl<H: Copy> Canvas<H> {
         key: K,
         seconds: f32,
     ) -> f32 {
-        if self.reduce_motion {
-            return 1.0;
-        }
         let id = egui::Id::new(("entrance", id));
         let now = self.ctx.input(|i| i.time);
         let value = self.ctx.data_mut(|d| {
@@ -733,7 +727,7 @@ impl<H: Copy> Canvas<H> {
         let mut mesh = Mesh::default();
         let c = rect.center();
         mesh.colored_vertex(c, col(c.y));
-        let steps = if self.reduce_motion { 4 } else { 8 };
+        let steps = if self.low_power { 4 } else { 8 };
         for (o, a0) in corners {
             for k in 0..=steps {
                 let a = a0 + FRAC_PI_2 * k as f32 / steps as f32;
@@ -793,7 +787,7 @@ impl<H: Copy> Canvas<H> {
             uv: uv(c),
             color: tint,
         });
-        let steps = if self.reduce_motion { 4 } else { 8 };
+        let steps = if self.low_power { 4 } else { 8 };
         for (o, a0) in corners {
             for k in 0..=steps {
                 let a = a0 + FRAC_PI_2 * k as f32 / steps as f32;
@@ -1030,6 +1024,53 @@ mod tests {
             },
         )
         .drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn low_power_boxes_animate_one_step_per_display_frame() {
+        const FRAME: f64 = 1.0 / 60.0;
+        let ctx = egui::Context::default();
+        // One frame at `t`: focus going to `target`, the page `key` and a
+        // picture appearing, and how soon the next frame was asked for.
+        let frame = |t: f64, target: f32, key: &'static str| {
+            let mut out = (0.0, 0.0, 0.0);
+            let full = ctx.run_ui(
+                egui::RawInput {
+                    time: Some(t),
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0))),
+                    ..Default::default()
+                },
+                |ui| {
+                    let mut c: Canvas<u8> = Canvas::new(ui, 0);
+                    c.low_power = true;
+                    out = (
+                        c.anim("focus", target),
+                        c.entrance("page", key, motion::PAGE),
+                        c.appear("picture", 0.3),
+                    );
+                },
+            );
+            let next = full.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+            full.drop_without_applying_deltas();
+            (out, next)
+        };
+        let now = std::time::Duration::ZERO;
+        assert_eq!(frame(0.0, 0.0, "home"), ((0.0, 1.0, 0.0), now));
+        let ((focus, page, picture), next) = frame(FRAME, 1.0, "settings");
+        assert_eq!((focus, page, next), (0.0, 0.0, now));
+        assert!(picture > 0.0 && picture < 1.0);
+        let ((focus, page, picture), next) = frame(2.0 * FRAME, 1.0, "settings");
+        for v in [focus, page, picture] {
+            assert!(v > 0.0 && v < 1.0, "{v}");
+        }
+        assert_eq!(next, now);
+        let mut last = Default::default();
+        for i in 3..=60 {
+            last = frame(f64::from(i) * FRAME, 1.0, "settings");
+        }
+        assert_eq!(last.0, (1.0, 1.0, 1.0));
+        let (_, next) = frame(61.0 * FRAME, 1.0, "settings");
+        assert!(next > std::time::Duration::from_secs(1), "{next:?}");
     }
 
     #[test]
