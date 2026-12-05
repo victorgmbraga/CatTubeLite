@@ -1670,7 +1670,10 @@ fn send_related(
     let details = match details(&session.ctx, id) {
         Ok(d) => d,
         Err(e) => {
-            send(&format!("{{\"error\":{}}}", mpv::json_string(&e)));
+            send(&format!(
+                "{{\"error\":{}}}",
+                mpv::json_string(&crate::i18n::tr_msg(&e))
+            ));
             return;
         }
     };
@@ -1686,7 +1689,10 @@ fn send_related(
         .take(limit)
         .collect();
     if tiles.is_empty() {
-        send("{\"error\":\"No related videos\"}");
+        send(&format!(
+            "{{\"error\":{}}}",
+            mpv::json_string(crate::i18n::tr("No related videos"))
+        ));
         return;
     }
     send(&related_json(&tiles, None));
@@ -1993,7 +1999,7 @@ fn spawn_next_lookup(s: &Session, id: String, tx: std::sync::mpsc::Sender<Option
                     .unwrap_or(yt::Tile {
                         thumb: yt::video_thumb(&id),
                         id,
-                        title: "Next video".into(),
+                        title: crate::i18n::tr("Next video").into(),
                         ..Default::default()
                     }),
             )
@@ -2040,7 +2046,11 @@ fn skip_segment(
     }
     osd(
         conn,
-        &format!("Skipped: {}", community::category_label(&cat)),
+        &format!(
+            "{}: {}",
+            crate::i18n::tr("Skipped"),
+            crate::i18n::tr(community::category_label(&cat))
+        ),
     );
     to_end && !looping
 }
@@ -2074,7 +2084,11 @@ fn change_quality(
     loadfile_replace(conn, &cur.watch_url(), &opts);
     osd(
         conn,
-        &format!("Quality: {}", player::resolution_label(height)),
+        &format!(
+            "{}: {}",
+            crate::i18n::tr("Quality"),
+            crate::i18n::tr(&player::resolution_label(height))
+        ),
     );
 }
 
@@ -2113,7 +2127,11 @@ fn change_quality_direct(
     loadfile_replace(conn, &uri, &opts);
     osd(
         conn,
-        &format!("Quality: {}", player::resolution_label(height)),
+        &format!(
+            "{}: {}",
+            crate::i18n::tr("Quality"),
+            crate::i18n::tr(&player::resolution_label(height))
+        ),
     );
 }
 

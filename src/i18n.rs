@@ -48,6 +48,24 @@ pub fn tr(text: &str) -> &str {
     }
 }
 
+/// [`tr`] for messages that may carry a detail in parentheses
+/// ("Could not update yt-dlp (exit 1)"): the text before the detail is
+/// translated and the detail kept as it is.
+pub fn tr_msg(text: &str) -> std::borrow::Cow<'_, str> {
+    msg_with(text, tr)
+}
+
+fn msg_with(text: &str, tr: fn(&str) -> &str) -> std::borrow::Cow<'_, str> {
+    let whole = tr(text);
+    if whole != text {
+        return whole.into();
+    }
+    match text.strip_suffix(')').and_then(|t| t.split_once(" (")) {
+        Some((head, detail)) if tr(head) != head => format!("{} ({detail})", tr(head)).into(),
+        _ => text.into(),
+    }
+}
+
 /// Lay out one line of text for drawing.
 pub fn layout(
     painter: &egui::Painter,
@@ -151,6 +169,21 @@ mod tests {
         "Could not reach YouTube",
         "This quality or codec is not available for this video",
         "Could not start video playback; check quality or codec in Settings",
+        "Skipped",
+        "Quality",
+        "Next video",
+        "No related videos",
+        "Segment",
+        "English",
+        "Portuguese",
+        "Could not update yt-dlp",
+        "Could not download Deno (needed for full quality)",
+        "Could not unpack Deno",
+        "Deno did not start in time",
+        "Deno does not run on this device",
+        "Could not save playback positions",
+        "Could not start the player",
+        "Could not resolve video streams",
     ];
 
     #[test]
@@ -163,6 +196,20 @@ mod tests {
                 "no Portuguese for {key:?}"
             );
         }
+    }
+
+    #[test]
+    fn messages_keep_their_detail() {
+        let pt = crate::i18n_pt::translate;
+        assert_eq!(
+            msg_with("Could not update yt-dlp (exit 1)", pt),
+            "Não foi possível atualizar o yt-dlp (exit 1)"
+        );
+        assert_eq!(
+            msg_with("Could not reach YouTube", pt),
+            "Não foi possível conectar ao YouTube"
+        );
+        assert_eq!(msg_with("Unknown (x)", pt), "Unknown (x)");
     }
 
     #[test]

@@ -105,6 +105,23 @@ pub fn translate(text: &str) -> &str {
         "Could not start video playback; check quality or codec in Settings" => {
             "Não foi possível iniciar o vídeo; verifique a qualidade ou o codec em Configurações"
         }
+        "Skipped" => "Pulado",
+        "Quality" => "Qualidade",
+        "Next video" => "Próximo vídeo",
+        "No related videos" => "Nenhum vídeo relacionado",
+        "Segment" => "Trecho",
+        "English" => "Inglês",
+        "Portuguese" => "Português",
+        "Could not update yt-dlp" => "Não foi possível atualizar o yt-dlp",
+        "Could not download Deno (needed for full quality)" => {
+            "Não foi possível baixar o Deno (necessário para a qualidade máxima)"
+        }
+        "Could not unpack Deno" => "Não foi possível descompactar o Deno",
+        "Deno did not start in time" => "O Deno não iniciou a tempo",
+        "Deno does not run on this device" => "O Deno não funciona neste aparelho",
+        "Could not save playback positions" => "Não foi possível salvar as posições de reprodução",
+        "Could not start the player" => "Não foi possível iniciar o player",
+        "Could not resolve video streams" => "Não foi possível obter os fluxos do vídeo",
         _ => text,
     }
 }
