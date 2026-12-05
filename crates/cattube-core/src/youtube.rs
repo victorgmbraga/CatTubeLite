@@ -109,6 +109,8 @@ pub struct Page {
     pub title: String,
     pub shelves: Vec<Shelf>,
     pub continuation: Option<String>,
+    /// A channel's round picture (its page's header), when there is one.
+    pub avatar: String,
 }
 
 impl Page {
@@ -697,10 +699,14 @@ pub fn parse_page(body: &str) -> Option<Page> {
     .or_else(|| find_named(&v, "entityMetadataRenderer").map(|m| text(m.get("title"))))
     .or_else(|| find_named(&v, "channelHeaderRenderer").map(|m| text(m.get("title"))))
     .unwrap_or_default();
+    let avatar = find_named(&v, "channelHeaderRenderer")
+        .map(|h| best_thumb(h.get("avatar")))
+        .unwrap_or_default();
     Some(Page {
         title,
         shelves,
         continuation,
+        avatar,
     })
 }
 
@@ -924,6 +930,11 @@ pub mod feeds {
     pub const HOME: &str = "FEwhat_to_watch";
     /// History's key; the list itself is kept on this TV.
     pub const HISTORY: &str = "FEhistory";
+    /// Subscriptions' key: the channels are kept on this TV
+    /// (`library`), their videos come from their public feeds.
+    pub const SUBSCRIPTIONS: &str = "FEsubscriptions";
+    /// Favorites' key; the list itself is kept on this TV.
+    pub const FAVORITES: &str = "FEfavorites";
     /// YouTube's own topic channels (Live, Gaming, News and Sports); they
     /// answer signed out too.
     pub const TOPICS: [(&str, &str); 4] = [
@@ -958,7 +969,7 @@ pub fn explore(topics: Vec<(&str, Page)>, per_topic: usize) -> Page {
     Page {
         title: "Home".into(),
         shelves,
-        continuation: None,
+        ..Page::default()
     }
 }
 
@@ -1048,7 +1059,7 @@ mod tests {
         let page = |s: Vec<Shelf>| Page {
             title: String::new(),
             shelves: s,
-            continuation: None,
+            ..Page::default()
         };
         let p = explore(
             vec![

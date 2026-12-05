@@ -44,11 +44,11 @@ O CatTubeLite parte do CatTube `1.0.4` e reúne estas frentes de mudanças volta
 - **Tarefas em segundo plano resilientes:** uma tarefa que falha não derruba mais o worker, e a tela que a aguardava mostra um erro em vez de ficar carregando para sempre.
 
 ### Menos funções
-- **Sem login:** o CatTubeLite nunca entra numa conta do YouTube e não guarda tokens. Saíram a tela de login, as contas, as abas Inscrições, Playlists e Canais e as ações Curtir / Não curtir / Inscrever-se / Assistir mais tarde. Um `~/.config/cattube/accounts.conf` que tenha sobrado do CatTube original é ignorado; pode apagá-lo se não precisar mais dele.
+- **Sem login:** o CatTubeLite nunca entra numa conta do YouTube e não guarda tokens. Saíram a tela de login, as contas, as abas Playlists e Canais da conta e as ações Curtir / Não curtir / Assistir mais tarde. Inscrições e Favoritos existem, mas ficam só na TV (veja [Recursos](#recursos)). Um `~/.config/cattube/accounts.conf` que tenha sobrado do CatTube original é ignorado; pode apagá-lo se não precisar mais dele.
 - **Sem comentários, chat ao vivo nem contagem de dislikes:** o player não tem mais os botões Comentários e Chat, e o menu do vídeo não consulta mais o Return YouTube Dislike.
 - **Sem controle pelo celular:** o app do YouTube no celular não pareia nem transmite mais para o CatTubeLite. Saíram a opção Vincular celular, a variável `CATTUBE_CAST_ENABLED_FILE` e o serviço `--remote`; `--remote`, `--tv-code` e `--pair` agora saem com código 2 sem abrir janela. Um `~/.config/cattube/remote.conf` que tenha sobrado é ignorado.
 - **Sem árabe:** a interface fica em inglês ou em português do Brasil, e um `language = ar` que tenha sobrado no `settings.conf` abre em inglês. O suporte a árabe saiu por completo: a fonte embutida Noto Sans Arabic, o reshaping e o layout da direita para a esquerda, e o layout árabe do teclado. Títulos em árabe podem aparecer como quadrados ou com as letras na ordem errada. Na escolha do idioma das legendas, o português ocupa o lugar do árabe.
-- **O que continua:** Início (transmissões ao vivo e tópicos populares do YouTube), Histórico (guardado na TV), Busca, páginas de canais e playlists, SponsorBlock e Próximo vídeo.
+- **O que continua:** Início (transmissões ao vivo e tópicos populares do YouTube), Inscrições, Favoritos e Histórico (guardados na TV), Busca, páginas de canais e playlists, SponsorBlock e Próximo vídeo.
 
 ## Recursos
 
@@ -56,7 +56,9 @@ O CatTubeLite parte do CatTube `1.0.4` e reúne estas frentes de mudanças volta
 - **Busca** com sugestões com debounce enquanto digita e buscas recentes quando o campo está vazio, exibindo canais correspondentes e grade paginada de vídeos.
 - **Player feito para controle remoto.** OK abre os controles, Esquerda/Direita pulam 10 s e Cima vai para a barra de progresso. Qualidade, legendas e faixas de áudio ficam acessíveis no OSD sem perder o ponto do vídeo. Neste fork os vídeos tocam sempre na velocidade normal, e o player fecha com Voltar (não há botão Parar). Só esses controles agem no player: as teclas próprias do `mpv` (volume, números, roda do mouse etc.) ficam desligadas.
 - **SponsorBlock.** Pula e marca na barra segmentos de patrocínio, intros, encerramentos e demais categorias escolhidas.
-- **Menu do vídeo.** Segure OK em um vídeo para ver visualizações e data, recomeçar ou abrir o canal.
+- **Menu do vídeo.** Segure OK em um vídeo (ou aperte F2) para ver visualizações e data, recomeçar, adicionar aos favoritos, abrir o canal ou se inscrever nele.
+- **Inscrições sem conta.** Inscreva-se num canal pelo menu do vídeo, pelo menu de um canal ou pelo botão **Inscrever-se** no alto da página do canal (aperte para cima a partir da primeira fileira). A aba Inscrições mostra os canais e, embaixo, os vídeos mais recentes deles, do mais novo para o mais antigo (sem Shorts). A lista fica só na TV, em `subscriptions.conf`: nada vai para uma conta do YouTube. Para mostrar os vídeos, o app pede o feed público de cada canal (`/feeds/videos.xml`), sem conta nem cookies, como ao abrir a página de um canal; cada canal é consultado de novo só depois de 15 minutos, e o que ele respondeu fica guardado no cache.
+- **Favoritos.** **Adicionar aos favoritos** no menu do vídeo guarda o vídeo na aba Favoritos, do mais recente para o mais antigo. Ficam só na TV, em `favorites.conf`.
 - **Próximo vídeo (Up next).** Inicia o próximo vídeo após contagem regressiva, repete ou para, conforme configurado.
 - **Histórico e retomada.** Registra vídeos assistidos e retoma do ponto onde parou.
 - **Suporte a mouse.** Aponte para focar e clique para abrir.
@@ -167,7 +169,7 @@ Para ver decodificação por hardware, quadros descartados e memória sobre o v�
 
 | Opção | O que faz |
 |---|---|
-| `--section NOME` | abre em `home`, `history` ou `search` |
+| `--section NOME` | abre em `home`, `subscriptions`, `favorites`, `history` ou `search` |
 | `--play VIDEO_ID` | reproduz um vídeo e fecha ao terminar |
 | `--feed home` | imprime os vídeos do Início (para a tela inicial da TV); outras listas saem com código 2 |
 | `--stop` | fecha o player |
@@ -176,10 +178,10 @@ Para ver decodificação por hardware, quadros descartados e memória sobre o v�
 ## Arquivos locais
 
 - `~/.config/cattube/` — preferências.
-- `~/.local/share/cattube/` — `yt-dlp` (e sua cópia descompactada `yt-dlp.d`, com o lançador `yt-dlp-unpacked`), `deno`, histórico de assistidos, checkpoints, `positions.conf` e buscas recentes. Transmissões ao vivo não guardam posição: sempre começam onde a transmissão está agora.
+- `~/.local/share/cattube/` — `yt-dlp` (e sua cópia descompactada `yt-dlp.d`, com o lançador `yt-dlp-unpacked`), `deno`, histórico de assistidos, checkpoints, `positions.conf`, buscas recentes, favoritos (`favorites.conf`) e inscrições (`subscriptions.conf`). Os dois últimos só existem aqui: guarde uma cópia deles para levar para outra TV. Transmissões ao vivo não guardam posição: sempre começam onde a transmissão está agora.
 - `~/.cache/cattube/` — cache de miniaturas (limpo automaticamente).
 
-A pasta de cache também guarda `home.txt`, a última página inicial: ela aparece na hora na próxima abertura (se tiver menos de uma semana e for do mesmo idioma e país) enquanto a nova carrega, e continua na tela se a nova falhar.
+A pasta de cache também guarda `home.txt`, a última página inicial: ela aparece na hora na próxima abertura (se tiver menos de uma semana e for do mesmo idioma e país) enquanto a nova carrega, e continua na tela se a nova falhar. E guarda `subscriptions.txt`, os vídeos mais recentes de cada canal inscrito: um canal que não responder continua mostrando o que tinha.
 
 ## Créditos e agradecimentos
 

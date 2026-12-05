@@ -17,6 +17,7 @@ use crate::target::Target;
 use crate::theme::{self, Weight};
 use crate::widgets::{self, ListRow, RowKind};
 use cattube_core::community;
+use cattube_core::library;
 use cattube_core::player;
 use cattube_core::scan::Scan;
 use cattube_core::tube::{self, Screen, Section, SettingRow, Tube};
@@ -94,8 +95,12 @@ pub fn draw(c: &C, v: &View) {
     match v.tube.screen() {
         Some(Screen::Browse) | None => draw_browse(c, v),
         Some(Screen::Page {
-            page, row, cols, ..
-        }) => draw_page(c, v, page, *row, cols),
+            browse_id,
+            page,
+            row,
+            cols,
+            top,
+        }) => draw_page(c, v, browse_id, page, *row, cols, *top),
         Some(Screen::Search {
             osk,
             suggestions,
@@ -187,8 +192,12 @@ fn draw_under(c: &C, v: &View) {
     let below = v.tube.stack.len().saturating_sub(2);
     match v.tube.stack.get(below) {
         Some(Screen::Page {
-            page, row, cols, ..
-        }) => draw_page(c, v, page, *row, cols),
+            browse_id,
+            page,
+            row,
+            cols,
+            top,
+        }) => draw_page(c, v, browse_id, page, *row, cols, *top),
         Some(Screen::Search {
             osk,
             suggestions,
@@ -425,7 +434,7 @@ fn card(c: &C, v: &View, t: &Tile, x: f32, y: f32, focus: f32, focused: bool) {
                     tx,
                     Color32::WHITE,
                 ),
-                None => c.circle(cx, cy, d / 2.0, theme::rgba(theme::WHITE, 30)),
+                None => initial(c, &t.title, cx, cy, d / 2.0),
             }
         }
         // Shorts are upright: the picture stands in the middle over dark sides
@@ -580,6 +589,27 @@ fn card(c: &C, v: &View, t: &Tile, x: f32, y: f32, focus: f32, focused: bool) {
     );
 }
 
+/// A channel without its picture (yet): a circle with its first letter.
+fn initial(c: &C, name: &str, cx: f32, cy: f32, r: f32) {
+    c.circle(cx, cy, r, theme::rgba(theme::WHITE, 30));
+    let letter: String = name
+        .chars()
+        .find(|ch| ch.is_alphanumeric())
+        .map(|ch| ch.to_uppercase().collect())
+        .unwrap_or_default();
+    if !letter.is_empty() {
+        c.text(
+            cx,
+            cy,
+            Align2::CENTER_CENTER,
+            &letter,
+            r * 0.9,
+            theme::text2(),
+            Weight::Semibold,
+        );
+    }
+}
+
 /// Break `s` into two lines that fit `w` (the second one cut short).
 fn two_lines(c: &C, s: &str, w: f32, size: f32) -> (String, String) {
     c.two_lines(s, w, size, Weight::Semibold)
@@ -641,6 +671,7 @@ fn rows(
     top: f32,
     id: &str,
     hit: bool,
+    lit: bool,
 ) {
     let row_now = focus.map_or(0, |(r, _)| r);
     let scroll = c.anim((id, "rows"), row_now as f32 * ROW_H);
@@ -659,22 +690,24 @@ fn rows(
             continue;
         }
         let row_focus =
-            !v.tube.now_playing && !v.tube.header && focus.is_some_and(|(r, _)| r == ri);
+            lit && !v.tube.now_playing && !v.tube.header && focus.is_some_and(|(r, _)| r == ri);
         let rise = ease(&list, (id, "row-in", ri), 0.3 + 0.08 * ri.min(6) as f32);
         let y = y + 20.0 * (1.0 - rise);
-        let tr = list.anim((id, "row-t", ri), if row_focus { 1.0 } else { 0.0 });
-        let title = if sh.title.is_empty() && p.shelves.len() == 1 {
+        let lift = list.anim((id, "row-t", ri), if row_focus { 1.0 } else { 0.0 });
+        // CatTube's own row names ("Channels", "Watched") in the
+        // interface's language; YouTube's come in it already.
+        let title = tr(if sh.title.is_empty() && p.shelves.len() == 1 {
             p.title.as_str()
         } else {
             sh.title.as_str()
-        };
+        });
         list.text(
             64.0,
             y,
             Align2::LEFT_TOP,
             title,
             18.0,
-            theme::rgba(theme::INK, ((150.0 + 105.0 * tr) * rise) as u8),
+            theme::rgba(theme::INK, ((150.0 + 105.0 * lift) * rise) as u8),
             Weight::Semibold,
         );
         let col = focus
@@ -747,15 +780,22 @@ fn draw_browse(c: &C, v: &View) {
                 hero(c, f, 64.0, 112.0, 760.0);
             }
             let focus = Some((t.row, t.cols.as_slice()));
-            rows(c, v, p, focus, 300.0, "browse", true);
+            rows(c, v, p, focus, 300.0, "browse", true, true);
         }
-        Some(Scan::Done(_)) => {
-            if section == Section::Home {
-                message(c, tr("Search to get started"), "");
-            } else {
-                message(c, tr("Nothing here yet"), "");
-            }
-        }
+        Some(Scan::Done(_)) => match section {
+            Section::Home => message(c, tr("Search to get started"), ""),
+            Section::Subscriptions => message(
+                c,
+                tr("No subscriptions yet"),
+                tr("Hold OK on a video, or press Up on a channel's page, to subscribe"),
+            ),
+            Section::Favorites => message(
+                c,
+                tr("No favorites yet"),
+                tr("Hold OK on a video to add it here"),
+            ),
+            _ => message(c, tr("Nothing here yet"), ""),
+        },
         Some(Scan::Failed(e)) => failed(c, e, 320.0),
         _ => widgets::spinner(c, 640.0, 380.0, 22.0, v.now),
     }
@@ -803,7 +843,15 @@ fn message(c: &C, title: &str, sub: &str) {
     }
 }
 
-fn draw_page(c: &C, v: &View, page: &Scan<Page>, row: usize, cols: &[usize]) {
+fn draw_page(
+    c: &C,
+    v: &View,
+    browse_id: &str,
+    page: &Scan<Page>,
+    row: usize,
+    cols: &[usize],
+    top: bool,
+) {
     let focused = page.items().first().and_then(|p| {
         let sh = p.shelves.get(row)?;
         sh.tiles.get(cols.get(row).copied().unwrap_or(0)).cloned()
@@ -822,11 +870,21 @@ fn draw_page(c: &C, v: &View, page: &Scan<Page>, row: usize, cols: &[usize]) {
     match page {
         Scan::Done(p) if !p.is_empty() => {
             let p = &p[0];
+            let button_w = if library::is_channel_id(browse_id) {
+                subscribe_button(c, v, browse_id, top && !v.tube.now_playing)
+            } else {
+                0.0
+            };
             c.text(
                 92.0,
                 52.0,
                 Align2::LEFT_CENTER,
-                &c.fit(&p.title, 900.0, 22.0, Weight::Semibold),
+                &c.fit(
+                    &p.title,
+                    900.0_f32.min(1216.0 - button_w - 40.0 - 92.0),
+                    22.0,
+                    Weight::Semibold,
+                ),
                 22.0,
                 theme::text(),
                 Weight::Semibold,
@@ -837,12 +895,50 @@ fn draw_page(c: &C, v: &View, page: &Scan<Page>, row: usize, cols: &[usize]) {
             if p.shelves.is_empty() {
                 message(c, tr("Nothing here yet"), "");
             } else {
-                rows(c, v, p, Some((row, cols)), 300.0, "page", true);
+                rows(c, v, p, Some((row, cols)), 300.0, "page", true, !top);
             }
         }
         Scan::Failed(e) => failed(c, e, 320.0),
         _ => widgets::spinner(c, 640.0, 380.0, 22.0, v.now),
     }
+}
+
+/// A channel's Subscribe button, top right (Up from the first row): the
+/// same pill as Settings in the tab bar. Returns its width.
+fn subscribe_button(c: &C, v: &View, channel_id: &str, focused: bool) -> f32 {
+    let subscribed = v.tube.library.is_subscribed(channel_id);
+    let label = tr(if subscribed {
+        "Subscribed"
+    } else {
+        "Subscribe"
+    });
+    let w = c.text_width(label, 16.0, Weight::Semibold) + 76.0;
+    let rect = c.r(1216.0 - w, 28.0, w, 48.0);
+    let t = focus_t(c, "tube-subscribe", focused);
+    c.glass(rect, 24.0);
+    if t > 0.01 {
+        widgets::bar_pill(c, rect, 24.0, t);
+    }
+    let x = 1216.0 - w;
+    icons::draw(
+        c,
+        if subscribed { "check" } else { "plus" },
+        x + 30.0,
+        52.0,
+        18.0,
+        widgets::mix(theme::text2(), theme::on_accent(), t),
+    );
+    c.text(
+        x + 50.0,
+        52.0,
+        Align2::LEFT_CENTER,
+        label,
+        16.0,
+        widgets::mix(theme::text(), theme::on_accent(), t),
+        Weight::Semibold,
+    );
+    c.hit(rect, Target::Tube(usize::MAX, 0));
+    w
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -907,7 +1003,7 @@ fn draw_search(
             Weight::Medium,
         );
         if let Some(p) = results.items().first() {
-            rows(c, v, p, Some((row, cols)), 168.0, "search", true);
+            rows(c, v, p, Some((row, cols)), 168.0, "search", true, true);
         }
         return;
     }
@@ -986,7 +1082,7 @@ fn draw_search(
         }
         Scan::Done(p) if p.first().is_some_and(|p| !p.shelves.is_empty()) => {
             let p = &p[0];
-            rows(c, v, p, None, 480.0, "search-peek", false);
+            rows(c, v, p, None, 480.0, "search-peek", false, true);
             c.text(
                 1216.0,
                 470.0,
@@ -1020,12 +1116,32 @@ fn draw_menu(
     index: usize,
 ) {
     let resumable = v.positions.contains_key(&tile.id);
-    let items = tube::menu_items(resumable);
+    let lib = &v.tube.library;
+    let items = tube::menu_items(
+        tile,
+        resumable,
+        lib.is_favorite(&tile.id),
+        lib.is_subscribed(&tube::menu_channel(tile, details).id),
+    );
     let h = 238.0 + items.len() as f32 * 56.0;
     let m = widgets::modal(c, 620.0, h.min(660.0));
     let (mx, my) = c.to_design(m.min);
-    // The video: its picture, title, channel, counts.
-    if let Some(tex) = v.pics.get(&c.ctx, &tile.thumb, true) {
+    // The video: its picture, title, channel, counts (a channel: its
+    // round picture).
+    let pic = v.pics.get(&c.ctx, &tile.thumb, true);
+    if tile.kind == Kind::Channel {
+        let d = 108.0;
+        let (cx, cy) = (mx + 32.0 + 96.0, my + 32.0 + 54.0);
+        match pic {
+            Some(tex) => c.image_rounded(
+                c.r(cx - d / 2.0, cy - d / 2.0, d, d),
+                d / 2.0,
+                tex,
+                Color32::WHITE,
+            ),
+            None => initial(c, &tile.title, cx, cy, d / 2.0),
+        }
+    } else if let Some(tex) = pic {
         c.image_rounded_uv(
             c.r(mx + 32.0, my + 32.0, 192.0, 108.0),
             12.0,
@@ -1392,9 +1508,27 @@ pub fn focus(t: &mut Tube, row: usize, col: usize) -> bool {
             }
             ok
         }
+        // A channel's Subscribe button.
         Some(Screen::Page {
-            page, row: r, cols, ..
+            browse_id,
+            page: Scan::Done(_),
+            top,
+            ..
+        }) if row == usize::MAX => {
+            let channel = library::is_channel_id(browse_id);
+            if channel {
+                *top = true;
+            }
+            channel
+        }
+        Some(Screen::Page {
+            page,
+            row: r,
+            cols,
+            top,
+            ..
         }) if has_rows(page) => {
+            *top = false;
             *r = row;
             if cols.len() <= row {
                 cols.resize(row + 1, 0);

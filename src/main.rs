@@ -24,6 +24,7 @@ mod yt;
 
 use canvas::Canvas;
 use cattube_core::input::{Action, InputMapper};
+use cattube_core::library;
 use cattube_core::player::{self, PlayOptions};
 use cattube_core::scan::Scan;
 use cattube_core::tube::{Ctx, Effect, Screen, Section, SettingRow, Tube};
@@ -54,6 +55,9 @@ enum Msg {
     PlayerChanged(u64, Tile),
     /// Local history and resume checkpoints loaded off the UI thread.
     History(Page, Vec<(String, f64)>),
+    /// The Subscriptions tab (its number, see `App::feed_generation`),
+    /// and why no channel answered, if none did.
+    Feed(u64, Page, Option<String>),
     Positions(Vec<(String, f64)>),
 }
 
@@ -135,6 +139,13 @@ struct App {
     pending_suggest: Option<(String, Instant)>,
     page_generation: u64,
     page_requests: HashSet<(String, String)>,
+    /// Counts the Subscriptions tab's loads; only the newest one counts.
+    feed_generation: u64,
+    /// The Subscriptions tab is being built.
+    feed_busy: bool,
+    /// When the Subscriptions tab was last built (it is built again when
+    /// shown after [`library::FEED_TTL_SECS`]).
+    feed_built: Option<Instant>,
 }
 
 impl App {
@@ -161,6 +172,8 @@ impl App {
             playing: false,
         };
         let (mut tube, mut effects) = Tube::open();
+        // Favourites and subscriptions: two small files, kept on this TV.
+        tube.library = library::Library::load(&data);
         tube.recent = std::fs::read_to_string(data.join("searches.txt"))
             .map(|t| {
                 t.lines()
@@ -204,6 +217,9 @@ impl App {
             pending_suggest: None,
             page_generation: 0,
             page_requests: HashSet::new(),
+            feed_generation: 0,
+            feed_busy: false,
+            feed_built: None,
         };
         let pos_data = data.clone();
         app.jobs.spawn(move || {
@@ -346,6 +362,12 @@ impl App {
                     failed,
                 );
             }
+            // Favorites are all on this TV (normally built by the tab itself).
+            Effect::Load(id) if id == ytc::feeds::FAVORITES => {
+                let page = library::favorites_page(&self.tube.library.favorites);
+                self.tube.replace_page(&id, Ok(page));
+            }
+            Effect::Load(id) if id == ytc::feeds::SUBSCRIPTIONS => self.load_feed(),
             Effect::Load(id) => {
                 let key = (id.clone(), String::new());
                 if !self.page_requests.insert(key.clone()) {
@@ -479,6 +501,8 @@ impl App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close)
             }
             Effect::Toast(t) => self.toast(ctx, &t),
+            Effect::SaveFavorites => self.save_library(ctx, true),
+            Effect::SaveSubscriptions => self.save_library(ctx, false),
             Effect::ShowPlayer => {
                 if yt::raise_window(yt::PLAYER_WINDOW) {
                     self.tube.now_playing = false;
@@ -486,6 +510,78 @@ impl App {
                     self.toast(ctx, "Could not go back to the video");
                 }
             }
+        }
+    }
+
+    /// Write the favourites (or the subscriptions) to the data folder,
+    /// safe from a power cut like the settings.
+    fn save_library(&mut self, ctx: &egui::Context, favorites: bool) {
+        let lib = &self.tube.library;
+        let (name, text, failed) = if favorites {
+            (
+                library::FAVORITES_FILE,
+                lib.favorites_text(),
+                "Could not save the favorites",
+            )
+        } else {
+            (
+                library::SUBSCRIPTIONS_FILE,
+                lib.channels_text(),
+                "Could not save the subscriptions",
+            )
+        };
+        let saved = std::fs::create_dir_all(&self.data)
+            .and_then(|()| cattube_core::util::write_atomic(&self.data.join(name), &text));
+        if let Err(e) = saved {
+            self.toast(ctx, &format!("{} ({e})", i18n::tr(failed)));
+        }
+    }
+
+    /// Build the Subscriptions tab: the channels' feeds that are not fresh
+    /// are asked for (several side by side), the rest comes from the cache.
+    fn load_feed(&mut self) {
+        self.feed_generation += 1;
+        self.feed_busy = true;
+        let generation = self.feed_generation;
+        let channels = self.tube.library.channels.clone();
+        let cache = self.cache.clone();
+        let workers = if self.low_power { 4 } else { 8 };
+        self.jobs.spawn_or(
+            move || {
+                let now = yt::unix_now();
+                let (feeds, error) = yt::subscription_feeds(&cache, &channels, workers, now);
+                let words = library::FeedWords {
+                    views: &i18n::views,
+                    ago: &i18n::ago,
+                    latest: i18n::tr("Latest video"),
+                };
+                let page = library::subscriptions_page(&channels, &feeds, now, &words);
+                Msg::Feed(generation, page, error)
+            },
+            move || Msg::Feed(generation, Page::default(), Some(JOB_FAILED.into())),
+        );
+    }
+
+    /// The Subscriptions tab on screen is built again once it is older than
+    /// [`library::FEED_TTL_SECS`] (its channels' newest videos).
+    fn refresh_stale_feed(&mut self, ctx: &egui::Context) {
+        let ttl = Duration::from_secs(library::FEED_TTL_SECS as u64);
+        if self.tube.section == Section::Subscriptions
+            && !self.feed_busy
+            && self.feed_built.is_some_and(|at| at.elapsed() >= ttl)
+            && !self.tube.library.channels.is_empty()
+            && matches!(self.tube.screen(), Some(Screen::Browse))
+            && keys::window_focused(ctx)
+        {
+            self.load_feed();
+        }
+    }
+
+    /// A channel's page or a video's details name a channel subscribed to:
+    /// keep its name and picture up to date.
+    fn learn_channel(&mut self, ctx: &egui::Context, id: &str, name: &str, avatar: &str) {
+        if self.tube.library.learn_channel(id, name, avatar) {
+            self.save_library(ctx, false);
         }
     }
 
@@ -735,6 +831,12 @@ impl App {
                     let shown = self.tube.pages.get(&id).is_some_and(
                         |p| matches!(p, Scan::Done(p) if p.first().is_some_and(|p| !p.shelves.is_empty())),
                     );
+                    if let Ok(p) = &r
+                        && library::is_channel_id(&id)
+                    {
+                        let (title, avatar) = (p.title.clone(), p.avatar.clone());
+                        self.learn_channel(ctx, &id, &title, &avatar);
+                    }
                     match r {
                         Err(e) if id == ytc::feeds::HOME && shown => self.toast(ctx, &e),
                         r => self.tube.replace_page(&id, r),
@@ -770,7 +872,42 @@ impl App {
                     self.tube.on_suggestions(&q, s);
                 }
             }
-            Msg::Details(id, r) => self.tube.on_details(&id, r),
+            Msg::Details(id, r) => {
+                if let Ok(d) = &r {
+                    let (cid, name, thumb) = (
+                        d.channel_id.clone(),
+                        d.channel.clone(),
+                        d.channel_thumb.clone(),
+                    );
+                    self.learn_channel(ctx, &cid, &name, &thumb);
+                }
+                self.tube.on_details(&id, r)
+            }
+            Msg::Feed(generation, page, error) => {
+                if generation == self.feed_generation {
+                    self.feed_busy = false;
+                    self.feed_built = Some(Instant::now());
+                    // A failed build keeps what is on screen.
+                    let shown = matches!(
+                        self.tube.pages.get(ytc::feeds::SUBSCRIPTIONS),
+                        Some(Scan::Done(p)) if p.first().is_some_and(|p| !p.shelves.is_empty())
+                    );
+                    match error {
+                        Some(e) if page.shelves.is_empty() && !shown => {
+                            self.tube.replace_page(ytc::feeds::SUBSCRIPTIONS, Err(e))
+                        }
+                        Some(e) => {
+                            if !page.shelves.is_empty() {
+                                self.tube.replace_page(ytc::feeds::SUBSCRIPTIONS, Ok(page));
+                            }
+                            if self.tube.section == Section::Subscriptions {
+                                self.toast(ctx, &e);
+                            }
+                        }
+                        None => self.tube.replace_page(ytc::feeds::SUBSCRIPTIONS, Ok(page)),
+                    }
+                }
+            }
             Msg::Quiet => {}
             Msg::Images(batch) => {
                 let frame = ctx.cumulative_frame_nr();
@@ -880,6 +1017,8 @@ impl App {
 
     fn reset_requests(&mut self) {
         self.page_generation += 1;
+        self.feed_generation += 1;
+        self.feed_busy = false;
         self.search_generation += 1;
         self.suggest_generation += 1;
         self.pending_suggest = None;
@@ -1019,6 +1158,7 @@ impl eframe::App for App {
             PendingSuggest::Wait(wait) => ctx.request_repaint_after(wait),
             PendingSuggest::None => {}
         }
+        self.refresh_stale_feed(ctx);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -1307,7 +1447,8 @@ and remotes. https://github.com/victorgmbraga/CatTubeLite
 Usage: cattube [--windowed] [--section NAME | --play VIDEO_ID]
        cattube --feed home
 
-  --section NAME   open on home, history or search
+  --section NAME   open on home, subscriptions, favorites, history
+                   or search
   --play VIDEO_ID  play one video, then close (--title TITLE names it)
   --stop           close the player
   --feed home      print Home's videos as
@@ -1315,8 +1456,9 @@ Usage: cattube [--windowed] [--section NAME | --play VIDEO_ID]
                    picture; no window (for TV home screens)
 
 Keys: arrows move, Enter = OK (hold for the video menu), Esc/Backspace = Back.
-Settings live in ~/.config/cattube/; yt-dlp, Deno and
-watch positions in ~/.local/share/cattube/.";
+Settings live in ~/.config/cattube/; yt-dlp, Deno, watch positions,
+favorites and subscriptions (kept on this TV only) in
+~/.local/share/cattube/.";
 
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().skip(1).collect();

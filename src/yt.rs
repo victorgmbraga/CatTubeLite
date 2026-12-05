@@ -3,6 +3,7 @@
 //! file only runs `curl` / `mpv` / yt-dlp and turns the answers into data.
 
 use cattube_core::community;
+use cattube_core::library::{self, Channel, FeedCache, FeedVideo};
 use cattube_core::mpv::{self, Arg};
 use cattube_core::player::{self, PlayOptions};
 use cattube_core::process::{Cmd, Runner, SystemRunner};
@@ -18,6 +19,11 @@ fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
+}
+
+/// The time now in Unix seconds (signed, as feeds' dates are).
+pub fn unix_now() -> i64 {
+    i64::try_from(now()).unwrap_or(i64::MAX)
 }
 
 fn run(cmd: &Cmd) -> Result<String, String> {
@@ -182,6 +188,84 @@ pub fn details(ctx: &str, id: &str) -> Result<Details, String> {
     let body = yt::next_body(ctx, id).ok_or("not a video")?;
     let reply = curl(&yt::endpoint_url("next"), Some(&body))?;
     yt::parse_details(&reply).ok_or_else(|| "YouTube didn't answer properly".into())
+}
+
+// --------------------------------------------------------- subscriptions
+
+/// A channel's public feed: its name and newest videos. Asked for like
+/// any public page, without an account or cookies.
+fn channel_feed(channel_id: &str) -> Result<(String, Vec<FeedVideo>), String> {
+    let url = library::feed_url(channel_id).ok_or("That can't be opened")?;
+    let body = get_plain(&url)?;
+    library::parse_feed(&body).ok_or_else(|| "YouTube didn't answer properly".into())
+}
+
+/// The channels' latest videos for the Subscriptions tab. A channel asked
+/// for in the last [`library::FEED_TTL_SECS`] comes from the cache folder;
+/// the others are asked for, `workers` at a time, and a channel that does
+/// not answer keeps what it said last. The error is given only when no
+/// channel answered.
+pub fn subscription_feeds(
+    cache_dir: &Path,
+    channels: &[Channel],
+    workers: usize,
+    now: i64,
+) -> (FeedCache, Option<String>) {
+    let path = cache_dir.join(library::FEED_CACHE_FILE);
+    let mut cache = std::fs::read_to_string(&path)
+        .map(|t| FeedCache::parse(&t))
+        .unwrap_or_default();
+    let before = cache.channels.len();
+    cache.keep_only(channels);
+    let stale: Vec<&str> = channels
+        .iter()
+        .filter(|c| cache.stale(&c.id, now))
+        .map(|c| c.id.as_str())
+        .collect();
+    if stale.is_empty() && cache.channels.len() == before {
+        return (cache, None);
+    }
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let answers = Mutex::new(Vec::new());
+    std::thread::scope(|s| {
+        for _ in 0..workers.clamp(1, stale.len().max(1)) {
+            s.spawn(|| {
+                while let Some(id) =
+                    stale.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+                {
+                    let r = channel_feed(id);
+                    answers
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push((id.to_string(), r));
+                }
+            });
+        }
+    });
+    let mut answered = 0;
+    let mut error = None;
+    for (id, r) in answers.into_inner().unwrap_or_else(|e| e.into_inner()) {
+        match r {
+            Ok((name, videos)) => {
+                answered += 1;
+                cache.channels.insert(
+                    id,
+                    library::CachedFeed {
+                        fetched: now,
+                        name,
+                        videos,
+                    },
+                );
+            }
+            Err(e) => error = Some(e),
+        }
+    }
+    // A disposable cache: written without forcing it to the flash.
+    let _ = std::fs::create_dir_all(cache_dir);
+    if let Err(e) = cattube_core::util::write_atomic_no_sync(&path, &cache.to_text()) {
+        eprintln!("cattube: could not keep the subscriptions' videos ({e})");
+    }
+    (cache, error.filter(|_| answered == 0))
 }
 
 // ------------------------------------------------------------- pictures

@@ -66,6 +66,75 @@ fn msg_with(text: &str, tr: fn(&str) -> &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// A count of views as YouTube words it: "1.2M views", "1,2 mi de
+/// visualizações".
+pub fn views(n: u64) -> String {
+    views_in(
+        LANGUAGE.load(Ordering::Relaxed) == Language::Portuguese as u8,
+        n,
+    )
+}
+
+fn views_in(pt: bool, n: u64) -> String {
+    // One decimal under 10 (cut, not rounded: 1,299 is 1.2K), none above.
+    let short = |n: u64, unit: u64| {
+        let tenths = n / (unit / 10);
+        if tenths < 100 && !tenths.is_multiple_of(10) {
+            let s = format!("{}.{}", tenths / 10, tenths % 10);
+            if pt { s.replace('.', ",") } else { s }
+        } else {
+            (n / unit).to_string()
+        }
+    };
+    match (pt, n) {
+        (false, 1) => "1 view".into(),
+        (false, 0..1_000) => format!("{n} views"),
+        (false, 1_000..1_000_000) => format!("{}K views", short(n, 1_000)),
+        (false, 1_000_000..1_000_000_000) => format!("{}M views", short(n, 1_000_000)),
+        (false, _) => format!("{}B views", short(n, 1_000_000_000)),
+        (true, 1) => "1 visualização".into(),
+        (true, 0..1_000) => format!("{n} visualizações"),
+        (true, 1_000..1_000_000) => format!("{} mil visualizações", short(n, 1_000)),
+        (true, 1_000_000..1_000_000_000) => {
+            format!("{} mi de visualizações", short(n, 1_000_000))
+        }
+        (true, _) => format!("{} bi de visualizações", short(n, 1_000_000_000)),
+    }
+}
+
+/// How long ago, as YouTube words it: "3 days ago", "há 3 dias".
+pub fn ago(secs: i64) -> String {
+    ago_in(
+        LANGUAGE.load(Ordering::Relaxed) == Language::Portuguese as u8,
+        secs,
+    )
+}
+
+fn ago_in(pt: bool, secs: i64) -> String {
+    const UNITS: [(i64, &str, &str, &str, &str); 7] = [
+        (365 * 86400, "year", "years", "ano", "anos"),
+        (30 * 86400, "month", "months", "mês", "meses"),
+        (7 * 86400, "week", "weeks", "semana", "semanas"),
+        (86400, "day", "days", "dia", "dias"),
+        (3600, "hour", "hours", "hora", "horas"),
+        (60, "minute", "minutes", "minuto", "minutos"),
+        (1, "second", "seconds", "segundo", "segundos"),
+    ];
+    let secs = secs.max(1);
+    let (size, one, many, um, muitos) = UNITS
+        .iter()
+        .copied()
+        .find(|(size, ..)| secs >= *size)
+        .unwrap_or(UNITS[6]);
+    let n = secs / size;
+    match (pt, n) {
+        (false, 1) => format!("1 {one} ago"),
+        (false, _) => format!("{n} {many} ago"),
+        (true, 1) => format!("há 1 {um}"),
+        (true, _) => format!("há {n} {muitos}"),
+    }
+}
+
 /// Lay out one line of text for drawing.
 pub fn layout(
     painter: &egui::Painter,
@@ -184,6 +253,27 @@ mod tests {
         "Could not save playback positions",
         "Could not start the player",
         "Could not resolve video streams",
+        "Subscriptions",
+        "Favorites",
+        "Open",
+        "Add to favorites",
+        "Remove from favorites",
+        "Subscribe",
+        "Unsubscribe",
+        "Subscribed",
+        "Added to favorites",
+        "Removed from favorites",
+        "Subscribed to the channel",
+        "Unsubscribed from the channel",
+        "No subscriptions yet",
+        "Hold OK on a video, or press Up on a channel's page, to subscribe",
+        "No favorites yet",
+        "Hold OK on a video to add it here",
+        "Latest videos",
+        "Saved videos",
+        "Latest video",
+        "Could not save the favorites",
+        "Could not save the subscriptions",
     ];
 
     #[test]
@@ -210,6 +300,31 @@ mod tests {
             "Não foi possível conectar ao YouTube"
         );
         assert_eq!(msg_with("Unknown (x)", pt), "Unknown (x)");
+    }
+
+    #[test]
+    fn views_and_times_as_youtube_words_them() {
+        assert_eq!(views_in(false, 1), "1 view");
+        assert_eq!(views_in(false, 999), "999 views");
+        assert_eq!(views_in(false, 1_299), "1.2K views");
+        assert_eq!(views_in(false, 2_000), "2K views");
+        assert_eq!(views_in(false, 12_345), "12K views");
+        assert_eq!(views_in(false, 5_016_871), "5M views");
+        assert_eq!(views_in(false, 1_590_000), "1.5M views");
+        assert_eq!(views_in(false, 2_300_000_000), "2.3B views");
+        assert_eq!(views_in(true, 1), "1 visualização");
+        assert_eq!(views_in(true, 1_299), "1,2 mil visualizações");
+        assert_eq!(views_in(true, 597_138), "597 mil visualizações");
+        assert_eq!(views_in(true, 1_590_000), "1,5 mi de visualizações");
+        assert_eq!(ago_in(false, 0), "1 second ago");
+        assert_eq!(ago_in(false, 59), "59 seconds ago");
+        assert_eq!(ago_in(false, 3600), "1 hour ago");
+        assert_eq!(ago_in(false, 3 * 86400 + 5), "3 days ago");
+        assert_eq!(ago_in(false, 15 * 86400), "2 weeks ago");
+        assert_eq!(ago_in(false, 400 * 86400), "1 year ago");
+        assert_eq!(ago_in(true, 120), "há 2 minutos");
+        assert_eq!(ago_in(true, 40 * 86400), "há 1 mês");
+        assert_eq!(ago_in(true, 70 * 86400), "há 2 meses");
     }
 
     #[test]

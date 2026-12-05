@@ -153,6 +153,7 @@ mod tests {
                 },
             ],
             continuation: None,
+            avatar: String::new(),
         }
     }
 

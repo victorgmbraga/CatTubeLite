@@ -7,6 +7,7 @@ pub mod env;
 pub mod error;
 pub mod home_cache;
 pub mod input;
+pub mod library;
 pub mod mpv;
 pub mod osk;
 pub mod player;
