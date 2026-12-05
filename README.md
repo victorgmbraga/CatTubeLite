@@ -17,10 +17,11 @@ Like upstream CatTube, it opens full screen, works with arrows, OK and Back on a
 CatTubeLite is based on upstream CatTube `1.0.4` and introduces these main sets of changes:
 
 ### Lightweight flat UI & rendering
-- **Pure black flat theme (`FLAT`):** removes animated background glows, blurred video backdrops, translucent glass layers, soft shadows, specular sheens, redundant overdraw fills, fragment shader dithering (`dithering: false`), and toast fade animations to avoid expensive passes on GPUs such as Mali-450.
+- **Pure black flat theme (`FLAT`):** removes animated background glows, blurred video backdrops, translucent glass layers, soft shadows, specular sheens, redundant overdraw fills, and fragment shader dithering (`dithering: false`) to avoid expensive passes on GPUs such as Mali-450.
+- **Animations at 60 fps everywhere:** focus, scrolling, page and menu entrances, picture fade-ins, the toast fade-out and the spinner also run in `low_power`, one step per display frame (vsync: 60 fps on a TV) and timed by the clock. In the player, the loading spinner and the Related Videos scrolling run on a `1/60 s` timer; while a video plays, `mpv` shows OSD changes with each video frame.
 - **Zero wasted work under the player:** while opening or covered by fullscreen `mpv`, CatTube stops drawing the catalogue and fetching thumbnails; in `low_power`, it also clears the GL texture cache so `mpv` and the JS runtime have more free RAM on 1 GiB boxes.
 - **OpenGL (`glow`) default on `low_power`:** defaults to `glow` instead of `wgpu` on low-power devices, with automatic fallback between `glow` and `wgpu` unless `CATTUBE_RENDERER` is explicitly set.
-- **Faster text & list layout:** adds a bounded thread-local text measurement cache (`fit` / `two_lines` using binary search), O(1) resume-position lookups, reduced corner tessellation in reduced-motion mode, vertical culling in Settings, and eliminates per-frame filesystem checks and input-driven `Page` clones.
+- **Faster text & list layout:** adds a bounded thread-local text measurement cache (`fit` / `two_lines` using binary search), O(1) resume-position lookups, reduced corner tessellation in `low_power`, vertical culling in Settings, and eliminates per-frame filesystem checks and input-driven `Page` clones.
 
 ### ARM64 & low-power playback
 - **Automatic low-power profile (`CATTUBE_LOW_POWER`):** enabled automatically with up to 3 GiB of RAM, on Mali-400/450 or VideoCore IV GPUs, and on ARM machines below 6 GiB (overrideable with `CATTUBE_LOW_POWER=1` or `0`). Fresh configurations default to **720p SDR**, **H.264**, and a **32 MiB** buffer on `<= 1.5 GiB` RAM devices (**64 MiB** otherwise) without overwriting existing saved settings.

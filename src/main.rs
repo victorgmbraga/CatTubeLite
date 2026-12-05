@@ -1102,7 +1102,7 @@ impl eframe::App for App {
         }
 
         let mut canvas: Canvas<Target> = Canvas::new(ui, 0);
-        canvas.reduce_motion = self.low_power;
+        canvas.low_power = self.low_power;
         // Opening a video: draw only the black loading screen and spinner,
         // skipping the catalogue underneath and any thumbnail fetches while
         // mpv + yt-dlp are starting.
@@ -1156,21 +1156,13 @@ impl eframe::App for App {
         if let Some((text, until)) = &self.toast {
             let left = until.saturating_duration_since(at).as_secs_f32();
             const FADE: f32 = 0.3;
-            let flat_toast = self.low_power || theme::FLAT;
-            let opacity = if flat_toast {
-                1.0
+            widgets::toast(&canvas, text, (left / FADE).min(1.0));
+            if left > FADE {
+                ctx.request_repaint_after(Duration::from_secs_f32(left - FADE));
             } else {
-                (left / FADE).min(1.0)
-            };
-            widgets::toast(&canvas, text, opacity);
-            let next = if flat_toast {
-                left
-            } else if left > FADE {
-                left - FADE
-            } else {
-                left.min(0.016)
-            };
-            ctx.request_repaint_after(Duration::from_secs_f32(next));
+                // Fading out: every display frame.
+                ctx.request_repaint();
+            }
         }
         self.hits = canvas.take_hits();
         self.images.trim();
