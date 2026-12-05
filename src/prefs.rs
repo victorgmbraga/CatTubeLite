@@ -4,7 +4,7 @@
 //! `theme::ACCENTS`).
 
 use cattube_core::community;
-use cattube_core::player::{Codec, RESOLUTIONS};
+use cattube_core::player::{Codec, LIMITS};
 use std::path::{Path, PathBuf};
 
 /// What happens when a video ends.
@@ -82,7 +82,7 @@ impl Default for Prefs {
 
 impl Prefs {
     fn defaults_for(low_power: bool, tight_memory: bool) -> Self {
-        if low_power {
+        let p = if low_power {
             Self {
                 max_height: 720,
                 codec: Codec::Avc,
@@ -92,6 +92,12 @@ impl Prefs {
             }
         } else {
             Self::default()
+        };
+        // Within what this build may play (CATTUBE_MAX_HEIGHT / CATTUBE_CODECS).
+        Self {
+            max_height: LIMITS.clamp_height(p.max_height),
+            codec: LIMITS.allowed_codec(p.codec),
+            ..p
         }
     }
 
@@ -110,13 +116,13 @@ impl Prefs {
                 }
                 "max_height" => {
                     if let Ok(n) = v.parse::<u32>()
-                        && RESOLUTIONS.contains(&n)
+                        && LIMITS.resolutions().contains(&n)
                     {
                         p.max_height = n;
                     }
                 }
                 "codec" => {
-                    if let Some(codec) = Codec::ALL.into_iter().find(|codec| codec.key() == v) {
+                    if let Some(&codec) = LIMITS.codecs.iter().find(|codec| codec.key() == v) {
                         p.codec = codec;
                     }
                 }
@@ -215,14 +221,15 @@ pub fn cycle<T: PartialEq + Copy>(list: &[T], cur: T, delta: i32) -> T {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cattube_core::player::RESOLUTIONS;
 
     #[test]
     fn round_trip() {
         let p = Prefs {
             accent: "teal".into(),
             language: crate::i18n::Language::Portuguese,
-            max_height: 1080,
-            codec: Codec::Av1,
+            max_height: LIMITS.clamp_height(1080),
+            codec: LIMITS.allowed_codec(Codec::Av1),
             hdr: false,
             subs_on: true,
             sub_lang: "de".into(),
@@ -240,7 +247,10 @@ mod tests {
             false,
             false,
         );
-        assert_eq!((junk.max_height, junk.codec), (2160, Codec::Vp9));
+        assert_eq!(
+            (junk.max_height, junk.codec),
+            (LIMITS.clamp_height(2160), LIMITS.allowed_codec(Codec::Vp9))
+        );
         assert_eq!(junk.sb_categories, vec!["sponsor".to_string()]);
         assert_eq!(cycle(&RESOLUTIONS, 480, 1), 0);
     }
@@ -251,9 +261,17 @@ mod tests {
         assert_eq!(p.accent, "teal");
         assert_eq!(
             (p.max_height, p.codec, p.hdr, p.buffer),
-            (1080, Codec::Avc, false, 64)
+            (
+                LIMITS.clamp_height(1080),
+                LIMITS.allowed_codec(Codec::Avc),
+                false,
+                64
+            )
         );
-        assert_eq!(Prefs::parse("", true, false).max_height, 720);
+        assert_eq!(
+            Prefs::parse("", true, false).max_height,
+            LIMITS.clamp_height(720)
+        );
         // 1 GiB TV boxes default to 32 MiB buffer unless a setting already exists.
         assert_eq!(Prefs::parse("", true, true).buffer, 32);
         assert_eq!(Prefs::parse("buffer = 64\n", true, true).buffer, 64);

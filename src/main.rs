@@ -24,7 +24,7 @@ mod yt;
 
 use canvas::Canvas;
 use cattube_core::input::{Action, InputMapper};
-use cattube_core::player::{self, Codec, PlayOptions, RESOLUTIONS};
+use cattube_core::player::{self, PlayOptions};
 use cattube_core::scan::Scan;
 use cattube_core::tube::{Ctx, Effect, Screen, Section, SettingRow, Tube};
 use cattube_core::youtube::{self as ytc, Details, Page, Tile};
@@ -522,9 +522,12 @@ impl App {
     fn setting(&mut self, ctx: &egui::Context, row: SettingRow, d: i32) {
         match row {
             SettingRow::Quality => {
-                self.prefs.max_height = prefs::cycle(&RESOLUTIONS, self.prefs.max_height, -d)
+                self.prefs.max_height =
+                    prefs::cycle(&player::LIMITS.resolutions(), self.prefs.max_height, -d)
             }
-            SettingRow::Codec => self.prefs.codec = prefs::cycle(&Codec::ALL, self.prefs.codec, d),
+            SettingRow::Codec => {
+                self.prefs.codec = prefs::cycle(player::LIMITS.codecs, self.prefs.codec, d)
+            }
             SettingRow::Hdr => self.prefs.hdr = !self.prefs.hdr,
             SettingRow::Subtitles => self.prefs.subs_on = !self.prefs.subs_on,
             SettingRow::Buffer => {

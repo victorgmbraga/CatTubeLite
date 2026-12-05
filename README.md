@@ -115,6 +115,23 @@ dist/cattube-*-"$(uname -m)"/install.sh
 
 The logo file is yours to supply: this repository ships no third-party logo. Do not redistribute a build that carries another company's name or logo.
 
+### Limiting resolution and codecs
+
+A build for one device can leave out what it cannot play. Two more build-time variables set this, for `cargo build` and `packaging/tarball.sh` alike; unset, nothing is limited.
+
+| Variable | Values | What it changes |
+|---|---|---|
+| `CATTUBE_MAX_HEIGHT` | `4320` (`8k`), `2160` (`4k`), `1440`, `1080`, `720`, `480` (a trailing `p` is fine) | The highest resolution. Settings and the player's Quality menu offer only it and those below (no "Best"), and no video plays above it |
+| `CATTUBE_CODECS` | any of `av1`, `vp9`, `avc` (or `h264`), comma-separated | The only video codecs. Settings offers only these as the preferred codec, and no video plays in another, not even as a fallback |
+
+```sh
+CATTUBE_MAX_HEIGHT=1080 CATTUBE_CODECS=avc,vp9 packaging/tarball.sh
+```
+
+- **Saved settings:** a `max_height` above the limit becomes the limit, and a codec left out becomes the first allowed of VP9, AVC and AV1.
+- **When nothing fits:** a video with no stream within the limits does not play, and the player says the quality or codec is not available. Live streams and old videos are sometimes offered only in AVC, so leaving AVC out may stop some of them.
+- **A wrong value** (such as `CATTUBE_MAX_HEIGHT=900` or `CATTUBE_CODECS=hevc`) stops the build with an error.
+
 The package does not bundle `mpv`, `curl` or Python 3, so they must be installed on the device.
 
 On first start, CatTubeLite downloads its own copy of [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [Deno](https://deno.com) (using the native ARM64 build on `aarch64`) into `~/.local/share/cattube`, verifies them, and keeps them updated automatically. yt-dlp is also unpacked next to its single-file release (`yt-dlp.d`, about 16 MB), so Python keeps its modules compiled instead of compiling them again for every video; this makes each video start faster, by about 0.6 s on a desktop and by more on a TV box.

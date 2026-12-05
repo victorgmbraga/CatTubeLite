@@ -2912,6 +2912,7 @@ pub fn spawn_watcher(
                     }
                     // Quality from the control bar: same video, same place.
                     if let Some(h) = want("cattube-quality").and_then(|h| h.parse::<u32>().ok()) {
+                        let h = player::LIMITS.clamp_height(h);
                         cur_height = h;
                         if !live && let Some(p) = conn.get_f64("time-pos") {
                             last = (p, dur);

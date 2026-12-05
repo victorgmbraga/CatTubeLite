@@ -115,6 +115,23 @@ dist/cattube-*-"$(uname -m)"/install.sh
 
 O arquivo do logo fica por sua conta: este repositório não traz nenhum logo de terceiros. Não redistribua uma compilação com o nome ou o logo de outra empresa.
 
+### Limitar resolução e codecs
+
+Uma compilação para um aparelho pode deixar de fora o que ele não consegue tocar. Mais duas variáveis de compilação fazem isso, tanto no `cargo build` quanto no `packaging/tarball.sh`; sem elas, nada é limitado.
+
+| Variável | Valores | O que muda |
+|---|---|---|
+| `CATTUBE_MAX_HEIGHT` | `4320` (`8k`), `2160` (`4k`), `1440`, `1080`, `720`, `480` (pode terminar em `p`) | A resolução máxima. As Configurações e o menu Qualidade do player oferecem só ela e as menores (sem "Melhor"), e nenhum vídeo toca acima dela |
+| `CATTUBE_CODECS` | qualquer um de `av1`, `vp9`, `avc` (ou `h264`), separados por vírgula | Os únicos codecs de vídeo. As Configurações oferecem só esses como codec preferido, e nenhum vídeo toca em outro, nem como alternativa |
+
+```sh
+CATTUBE_MAX_HEIGHT=1080 CATTUBE_CODECS=avc,vp9 packaging/tarball.sh
+```
+
+- **Configurações salvas:** um `max_height` acima do limite vira o limite, e um codec deixado de fora vira o primeiro permitido entre VP9, AVC e AV1.
+- **Quando nada serve:** um vídeo sem nenhum stream dentro dos limites não toca, e o player avisa que a qualidade ou o codec não está disponível. Transmissões ao vivo e vídeos antigos às vezes só vêm em AVC, então deixar o AVC de fora pode impedir alguns deles.
+- **Um valor errado** (como `CATTUBE_MAX_HEIGHT=900` ou `CATTUBE_CODECS=hevc`) interrompe a compilação com um erro.
+
 O pacote não inclui `mpv`, `curl` nem Python 3, que precisam estar instalados no aparelho.
 
 Na primeira execução, o CatTubeLite baixa sua própria cópia do [yt-dlp](https://github.com/yt-dlp/yt-dlp) e do [Deno](https://deno.com) (usando o binário nativo ARM64 em `aarch64`) em `~/.local/share/cattube`, verifica os arquivos e os mantém atualizados automaticamente. O yt-dlp também é descompactado ao lado do arquivo único (`yt-dlp.d`, cerca de 16 MB), para que o Python guarde os módulos compilados em vez de compilá-los de novo a cada vídeo; cada vídeo abre mais rápido, cerca de 0,6 s num PC e mais num aparelho de TV.
