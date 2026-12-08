@@ -708,13 +708,6 @@ mod tests {
         assert_eq!(parse_time("2024-13-01T00:00:00Z"), None);
     }
 
-    fn words() -> (Box<dyn Fn(u64) -> String>, Box<dyn Fn(i64) -> String>) {
-        (
-            Box::new(|n| format!("{n} views")),
-            Box::new(|s| format!("{}h ago", s / 3600)),
-        )
-    }
-
     #[test]
     fn cache_round_trip_and_staleness() {
         let (_, v) = parse_feed(FEED).unwrap();
@@ -745,10 +738,9 @@ mod tests {
 
     #[test]
     fn the_subscriptions_tab() {
-        let (views, ago) = words();
         let w = FeedWords {
-            views: &*views,
-            ago: &*ago,
+            views: &|n| format!("{n} views"),
+            ago: &|s| format!("{}h ago", s / 3600),
             latest: "Latest video",
         };
         assert!(
