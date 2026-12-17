@@ -108,6 +108,7 @@ pub fn translate(text: &str) -> &str {
         "Could not start video playback; check quality or codec in Settings" => {
             "Não foi possível iniciar o vídeo; verifique a qualidade ou o codec em Configurações"
         }
+        "auto-generated" => "gerada automaticamente",
         "Skipped" => "Pulado",
         "Quality" => "Qualidade",
         "Next video" => "Próximo vídeo",
