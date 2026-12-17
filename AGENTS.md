@@ -1,11 +1,12 @@
 # Instruções para agentes
 
-**CatTubeLite** é um fork leve do CatTube (Rust + `egui` + `mpv`/OSD Lua) otimizado para TV boxes Linux ARM64 com hardware limitado (1–2 GiB de RAM, GPU Mali-450), mantendo compatibilidade com desktops Linux.
+**Loveseat** (repositório `CatTubeLite`) é um fork leve do CatTube (Rust + `egui` + `mpv`/OSD Lua) otimizado para TV boxes Linux ARM64 com hardware limitado (1–2 GiB de RAM, GPU Mali-450), mantendo compatibilidade com desktops Linux.
 
 Commits, pull requests, mensagens da interface e respostas devem ser em português do Brasil (pt-BR).
 
 ## Decisões de produto e arquitetura (manter salvo pedido em contrário)
 
+- **Nome e marca:** o nome visível é **Loveseat** e a marca é o sofá de dois lugares vermelho. O comando `cattube`, as pastas `~/.config/cattube` e `~/.local/share/cattube`, as variáveis `CATTUBE_*` e o id `io.github.coderastic.CatTube` não mudam, para preservar instalações, dados e a integração com a CatosTV. Ao alterar `packaging/io.github.coderastic.CatTube.svg`, gere de novo `assets/loveseat-mark.png` (102×80, recorte `5 38 246 193`). Manter o crédito ao CatTube.
 - **Sem marca do YouTube no repositório:** o nome "YouTube" e seu logo só entram em builds locais via `CATTUBE_NAME` / `CATTUBE_LOGO`. Nunca commitar branding do YouTube.
 - **Escopo enxuto:** sem recursos ligados a conta do YouTube ou celular (login, comentários, chat ao vivo, contagem de dislikes, controle pelo celular) e sem suporte a árabe.
 - **UI simples e consistente:** um único spinner de arco simples em todo o app; tela preta de carregamento imediata ao pressionar OK; uma única barra de progresso para qualquer seek (sem botões `-10 s` / `+10 s`).

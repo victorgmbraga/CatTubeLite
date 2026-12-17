@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install CatTube from this folder.
+# Install Loveseat from this folder.
 #   ./install.sh              into ~/.local (no root needed)
 #   sudo ./install.sh /usr/local
 #   ./install.sh --uninstall [PREFIX]
@@ -17,10 +17,10 @@ share/metainfo/io.github.coderastic.CatTube.metainfo.xml"
 if [ "$uninstall" = 1 ]; then
   for f in $files; do rm -f "$prefix/$f"; done
   rmdir "$prefix/share/cattube" 2>/dev/null || true
-  echo "CatTube removed from $prefix (your settings stay in ~/.config/cattube)"
+  echo "Loveseat removed from $prefix (your settings stay in ~/.config/cattube)"
   exit 0
 fi
-# A build has one icon (CatTube's, or the logo it was built with): the
+# A build has one icon (Loveseat's, or the logo it was built with): the
 # other one, left by an earlier install, goes.
 for f in $files; do
   if [ -e "$here/$f" ]; then
@@ -31,7 +31,7 @@ for f in $files; do
   fi
 done
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q "$prefix/share/applications" || true
-command -v mpv >/dev/null 2>&1 || echo "Note: CatTube plays videos with mpv. Install it with your package manager."
-command -v curl >/dev/null 2>&1 || echo "Note: CatTube needs curl. Install it with your package manager."
-command -v python3 >/dev/null 2>&1 || echo "Note: CatTube needs Python 3 (for yt-dlp). Install it with your package manager."
-echo "CatTube installed in $prefix (run: cattube)"
+command -v mpv >/dev/null 2>&1 || echo "Note: Loveseat plays videos with mpv. Install it with your package manager."
+command -v curl >/dev/null 2>&1 || echo "Note: Loveseat needs curl. Install it with your package manager."
+command -v python3 >/dev/null 2>&1 || echo "Note: Loveseat needs Python 3 (for yt-dlp). Install it with your package manager."
+echo "Loveseat installed in $prefix (run: cattube)"
