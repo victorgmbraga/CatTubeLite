@@ -14,7 +14,7 @@ Like upstream CatTube, it opens full screen, works with arrows, OK and Back on a
 
 ## What changed in this fork
 
-CatTubeLite is based on upstream CatTube `1.0.4` and introduces these main sets of changes:
+CatTubeLite is based on upstream CatTube `1.0.4`, carries over the playback and subtitle fixes from `1.0.5` and `1.0.6` that suit this fork, and introduces these main sets of changes:
 
 ### Lightweight flat UI & rendering
 - **Pure black flat theme (`FLAT`):** removes animated background glows, blurred video backdrops, translucent glass layers, soft shadows, specular sheens, redundant overdraw fills, and fragment shader dithering (`dithering: false`) to avoid expensive passes on GPUs such as Mali-450.
@@ -54,7 +54,7 @@ CatTubeLite is based on upstream CatTube `1.0.4` and introduces these main sets 
 
 - **YouTube without an account.** Home shows live streams and popular topics, History lists what was watched on this TV, and Search finds the rest. Channel and playlist pages open from any video.
 - **Search** with debounced suggestions as you type and recent searches when the box is empty. Results show matching channels first, followed by a paginated grid of videos.
-- **A player made for the remote.** OK shows the controls, Left and Right skip 10 seconds, Up goes to the progress bar. Quality, subtitles and audio tracks are a button away; in this fork videos always play at normal speed and Back closes the player (there is no Stop button), chapters show on the bar, and changing quality keeps your position. Only these controls act on the player: `mpv`'s own keys (volume, the number keys, mouse wheel, and so on) are turned off.
+- **A player made for the remote.** OK shows the controls, Left and Right skip 10 seconds, Up goes to the progress bar. Quality, subtitles and audio tracks are a button away; in this fork videos always play at normal speed and Back closes the player (there is no Stop button), chapters show on the bar, changing quality keeps your position, and automatic captions show one line of speech at a time. Only these controls act on the player: `mpv`'s own keys (volume, the number keys, mouse wheel, and so on) are turned off.
 - **SponsorBlock.** Sponsor segments, intros, outros, reminders and other chosen categories are skipped and marked on the progress bar.
 - **Video menu.** Hold OK on a video (or press F2) to see its views and date, start over, add it to your favorites, open the channel or subscribe to it.
 - **Subscriptions without an account.** Subscribe to a channel from a video's menu, a channel's menu, or the **Subscribe** button at the top of its page (press Up from the first row). The Subscriptions tab shows your channels and, under them, their latest videos, newest first (no Shorts). The list stays on the TV, in `subscriptions.conf`: nothing goes to a YouTube account. To show the videos, the app asks for each channel's public feed (`/feeds/videos.xml`) without an account or cookies, as opening a channel's page does; a channel is asked again only after 15 minutes, and what it said is kept in the cache.
@@ -65,7 +65,7 @@ CatTubeLite is based on upstream CatTube `1.0.4` and introduces these main sets 
 
 ## Languages
 
-Choose **Settings → Playback → Interface language** for **Português (Brasil)**. The player's on-screen controls stay in English. This fork has no Arabic support (see [Fewer features](#fewer-features)). Subtitle language is configured separately.
+Choose **Settings → Playback → Interface language** for **Português (Brasil)**. It applies to the whole app, including the player's on-screen controls and messages. This fork has no Arabic support (see [Fewer features](#fewer-features)). Subtitle language is configured separately.
 
 ## Build & install
 

@@ -14,7 +14,7 @@ Assim como o CatTube original, abre em tela cheia, funciona com setas, OK e Volt
 
 ## O que mudou neste fork
 
-O CatTubeLite parte do CatTube `1.0.4` e reúne estas frentes de mudanças voltadas para desempenho, estabilidade e menor uso de CPU/GPU/RAM:
+O CatTubeLite parte do CatTube `1.0.4`, traz as correções de reprodução e legendas das versões `1.0.5` e `1.0.6` que servem ao fork e reúne estas frentes de mudanças voltadas para desempenho, estabilidade e menor uso de CPU/GPU/RAM:
 
 ### Interface plana e renderização leve
 - **Tema plano em preto puro (`FLAT`):** remove fundos animados, backdrops borrados, camadas translúcidas de vidro, sombras suaves, brilhos especulares, overdraw redundante e dithering no fragment shader (`dithering: false`), evitando passagens caras em GPUs como a Mali-450.
@@ -54,7 +54,7 @@ O CatTubeLite parte do CatTube `1.0.4` e reúne estas frentes de mudanças volta
 
 - **YouTube sem conta.** O Início mostra transmissões ao vivo e tópicos populares, o Histórico lista o que foi assistido na TV e a Busca encontra o resto. Páginas de canais e playlists abrem a partir de qualquer vídeo.
 - **Busca** com sugestões com debounce enquanto digita e buscas recentes quando o campo está vazio, exibindo canais correspondentes e grade paginada de vídeos.
-- **Player feito para controle remoto.** OK abre os controles, Esquerda/Direita pulam 10 s e Cima vai para a barra de progresso. Qualidade, legendas e faixas de áudio ficam acessíveis no OSD sem perder o ponto do vídeo. Neste fork os vídeos tocam sempre na velocidade normal, e o player fecha com Voltar (não há botão Parar). Só esses controles agem no player: as teclas próprias do `mpv` (volume, números, roda do mouse etc.) ficam desligadas.
+- **Player feito para controle remoto.** OK abre os controles, Esquerda/Direita pulam 10 s e Cima vai para a barra de progresso. Qualidade, legendas e faixas de áudio ficam acessíveis no OSD sem perder o ponto do vídeo, e as legendas automáticas mostram uma fala por vez. Neste fork os vídeos tocam sempre na velocidade normal, e o player fecha com Voltar (não há botão Parar). Só esses controles agem no player: as teclas próprias do `mpv` (volume, números, roda do mouse etc.) ficam desligadas.
 - **SponsorBlock.** Pula e marca na barra segmentos de patrocínio, intros, encerramentos e demais categorias escolhidas.
 - **Menu do vídeo.** Segure OK em um vídeo (ou aperte F2) para ver visualizações e data, recomeçar, adicionar aos favoritos, abrir o canal ou se inscrever nele.
 - **Inscrições sem conta.** Inscreva-se num canal pelo menu do vídeo, pelo menu de um canal ou pelo botão **Inscrever-se** no alto da página do canal (aperte para cima a partir da primeira fileira). A aba Inscrições mostra os canais e, embaixo, os vídeos mais recentes deles, do mais novo para o mais antigo (sem Shorts). A lista fica só na TV, em `subscriptions.conf`: nada vai para uma conta do YouTube. Para mostrar os vídeos, o app pede o feed público de cada canal (`/feeds/videos.xml`), sem conta nem cookies, como ao abrir a página de um canal; cada canal é consultado de novo só depois de 15 minutos, e o que ele respondeu fica guardado no cache.
@@ -65,7 +65,7 @@ O CatTubeLite parte do CatTube `1.0.4` e reúne estas frentes de mudanças volta
 
 ## Idiomas
 
-Em **Settings → Playback → Interface language** é possível escolher **Português (Brasil)**. Os controles sobre o vídeo continuam em inglês. Este fork não tem suporte a árabe (veja [Menos funções](#menos-funções)). O idioma das legendas é configurado separadamente.
+Em **Settings → Playback → Interface language** é possível escolher **Português (Brasil)**. A escolha vale para todo o app, inclusive os controles e os avisos sobre o vídeo. Este fork não tem suporte a árabe (veja [Menos funções](#menos-funções)). O idioma das legendas é configurado separadamente.
 
 ## Compilação e instalação
 
