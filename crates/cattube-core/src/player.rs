@@ -737,7 +737,10 @@ fn mpv_argv_inner(
         } else {
             "--idle=no"
         },
-        "--keep-open=no",
+        // The watcher checks the last frame before deciding how playback ended
+        // (a stream that cut out is loaded again), then closes the player.
+        "--keep-open=yes",
+        "--loop-file=no",
         // CatTube keeps its own places; a system mpv.conf that saves and
         // restores them (volume too) would fight the start time.
         "--save-position-on-quit=no",
@@ -1038,6 +1041,20 @@ pub fn position_clock(seconds: f64) -> String {
     } else {
         format!("{}:{:02}", s / 60, s % 60)
     }
+}
+
+/// Whether an end of file at `position` is a stream that cut out rather than
+/// the video's end: container durations can run slightly past the last frame.
+pub fn premature_eof(position: f64, duration: Option<f64>) -> bool {
+    duration.is_some_and(|d| d - position > (d * 0.1).min(2.0))
+}
+
+/// How far from the last reload playback must be before a cut-out or a stall
+/// is reloaded again, so one bad spot is not reloaded over and over.
+pub const RECOVERY_PROGRESS: f64 = 30.0;
+
+pub fn may_recover(position: f64, last_reload: Option<f64>) -> bool {
+    last_reload.is_none_or(|at| (position - at).abs() >= RECOVERY_PROGRESS)
 }
 
 /// Written atomically by the player itself, including on pause, seek and exit.
@@ -1505,6 +1522,8 @@ mod tests {
             .contains(&"--start=0.500".to_string())
         );
         assert!(v.contains(&"--resume-playback=no".to_string()));
+        // The last frame stays up for the watcher to tell the end from a cut.
+        assert!(v.contains(&"--keep-open=yes".to_string()));
         assert!(v.contains(&"--speed=1".to_string()));
         assert!(v.contains(&"--force-media-title=Spring".to_string()));
         // A build with a highest resolution tells the OSD's quality menu.
@@ -1571,6 +1590,28 @@ mod tests {
         assert!(idle.iter().any(|a| a.contains("cattube_osd-is_live=yes")));
         assert!(!idle.iter().any(|a| a.contains("youtube.com/watch")));
         assert!(!idle.iter().any(|a| a.starts_with("--start=")));
+    }
+
+    #[test]
+    fn eof_distinguishes_cut_streams_from_the_last_frame() {
+        assert!(premature_eof(4.24, Some(14.0)));
+        assert!(premature_eof(3562.417, Some(7200.0)));
+        assert!(premature_eof(0.0, Some(1.0)));
+        assert!(!premature_eof(0.96, Some(1.0)));
+        assert!(!premature_eof(13.96, Some(14.0)));
+        assert!(!premature_eof(7200.0, Some(7200.0)));
+        assert!(!premature_eof(15.0, None));
+    }
+
+    #[test]
+    fn reloads_again_only_away_from_the_last_reload() {
+        assert!(may_recover(3562.4, None));
+        // The reload stopped at the same spot: no loop.
+        assert!(!may_recover(3562.4, Some(3562.4)));
+        assert!(!may_recover(3580.0, Some(3562.4)));
+        assert!(may_recover(3592.4, Some(3562.4)));
+        // Seeked back since: another spot.
+        assert!(may_recover(60.0, Some(3562.4)));
     }
 
     #[test]

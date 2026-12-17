@@ -1865,18 +1865,13 @@ fn send_related(
     }
 }
 
-fn episode_controls(conn: &mut mpv::IpcConn, previous: bool, next: bool, waiting: bool) {
+fn episode_controls(conn: &mut mpv::IpcConn, previous: bool, next: bool) {
     let _ = conn.command(&[
         Arg::Str("script-message-to"),
         Arg::Str("cattube_osd"),
         Arg::Str("cattube-episodes"),
         Arg::Str(if previous { "yes" } else { "no" }),
         Arg::Str(if next { "yes" } else { "no" }),
-    ]);
-    let _ = conn.command(&[
-        Arg::Str("set_property"),
-        Arg::Str("keep-open"),
-        Arg::Str(if next || waiting { "yes" } else { "no" }),
     ]);
 }
 
@@ -2546,6 +2541,66 @@ fn load_resolved_or_fallback(
     Ok(None)
 }
 
+/// How long playback may wait for data with nothing arriving before the video
+/// is loaded again from the same place.
+const STALL: Duration = Duration::from_secs(30);
+
+/// Playback waiting for data: since when neither the position nor the cache
+/// has moved.
+#[derive(Default)]
+struct Stall(Option<(Instant, f64, f64)>);
+
+impl Stall {
+    /// True once nothing has arrived for [`STALL`].
+    fn waiting(&mut self, now: Instant, position: f64, cached: f64) -> bool {
+        match self.0 {
+            Some((since, p, c)) if (p - position).abs() < 0.01 && (c - cached).abs() < 0.01 => {
+                now.duration_since(since) >= STALL
+            }
+            _ => {
+                self.0 = Some((now, position, cached));
+                false
+            }
+        }
+    }
+}
+
+/// Load the current video again, with fresh stream addresses, after it cut
+/// out. `source`: where its streams came from (`None`: mpv's ytdl_hook);
+/// `early`: it broke right after starting. `Err`: the player is gone.
+fn reload_streams(
+    conn: &mut mpv::IpcConn,
+    player: &PlayerHandle,
+    s: &Session,
+    target: LoadTarget<'_>,
+    source: Option<stream::StreamSource>,
+    early: bool,
+    chapter_file: &mut ChapterFile,
+) -> Result<Option<ResolvedStream>, ()> {
+    let _ = conn.command(&[
+        Arg::Str("script-message-to"),
+        Arg::Str("cattube_osd"),
+        Arg::Str("cattube-loading"),
+    ]);
+    let resolved = match source {
+        // The fast path's streams were refused: ask yt-dlp instead.
+        Some(stream::StreamSource::Innertube) if early => {
+            record_fastpath_failure();
+            resident_socket_up().then(|| {
+                let live = target.tile.kind == yt::Kind::Live;
+                resolve_via_server(&target.tile.id, &s.sub_langs, live)
+            })
+        }
+        Some(_) if can_direct_resolve(false) => {
+            let params = ResolveParams::from_session(s, target.tile, target.height);
+            Some(wait_resolve(player, &spawn_resolve_task(params)).ok_or(())?)
+        }
+        _ => None,
+    };
+    load_resolved_or_fallback(conn, player, s, target, resolved, chapter_file)
+        .map(|r| r.map(|(resolved, _)| resolved))
+}
+
 /// The newest valid request for the related-videos browser.
 fn related_request(msgs: &[Vec<String>]) -> Option<String> {
     msgs.iter()
@@ -2681,6 +2736,7 @@ pub fn spawn_watcher(
                     .observe_property(4, "metadata/by-key/ytdl_is_live")
                     .is_ok();
             let _ = conn.observe_property(5, "user-data/cattube/loaded");
+            let _ = conn.observe_property(6, "paused-for-cache");
             let mut queue = s.queue.clone();
             let mut history: Vec<yt::Tile> = Vec::new();
             let mut cur = first;
@@ -2711,20 +2767,15 @@ pub fn spawn_watcher(
                 if next_pending {
                     spawn_next_lookup(&s, cur.id.clone(), next_tx);
                 }
-                episode_controls(
-                    &mut conn,
-                    !history.is_empty(),
-                    next_id.is_some(),
-                    next_pending,
-                );
+                episode_controls(&mut conn, !history.is_empty(), next_id.is_some());
+                // Looping is done here, not by mpv's loop-file, which would
+                // also start over when the stream cuts out. Without the pause
+                // at the end, the controls do not flash on every round.
+                let looping = s.autoplay == crate::prefs::Autoplay::Loop;
                 let _ = conn.command(&[
                     Arg::Str("set_property"),
-                    Arg::Str("loop-file"),
-                    Arg::Str(if s.autoplay == crate::prefs::Autoplay::Loop {
-                        "inf"
-                    } else {
-                        "no"
-                    }),
+                    Arg::Str("keep-open-pause"),
+                    Arg::Str(if looping { "no" } else { "yes" }),
                 ]);
                 let (segments_tx, segments_rx) = std::sync::mpsc::channel();
                 let mut segments_pending = false;
@@ -2809,7 +2860,9 @@ pub fn spawn_watcher(
                     fetch_card_thumbnail(s.cache.clone(), n.id.clone(), width, s.low_power)
                 });
                 let mut pending_reattach: Option<stream::SelectedPlayback> = None;
-                let mut innertube_retried = false;
+                // Where this video was last reloaded after a cut-out or a stall.
+                let mut reloaded_at: Option<f64> = None;
+                let mut stall = Stall::default();
                 let mut prefetch_for: Option<String> = None;
                 let mut prefetch_rx: Option<ResolveRx> = None;
                 let mut last_prefetch_probe = Instant::now();
@@ -2827,21 +2880,11 @@ pub fn spawn_watcher(
                                     s.low_power,
                                 )
                             });
-                            episode_controls(
-                                &mut conn,
-                                !history.is_empty(),
-                                next_id.is_some(),
-                                false,
-                            );
+                            episode_controls(&mut conn, !history.is_empty(), next_id.is_some());
                         }
                         Err(std::sync::mpsc::TryRecvError::Disconnected) if next_pending => {
                             next_pending = false;
-                            episode_controls(
-                                &mut conn,
-                                !history.is_empty(),
-                                next_id.is_some(),
-                                false,
-                            );
+                            episode_controls(&mut conn, !history.is_empty(), next_id.is_some());
                         }
                         Err(_) => {}
                     }
@@ -2950,7 +2993,6 @@ pub fn spawn_watcher(
                         if let Some(p) = conn.get_f64("time-pos") {
                             last = (p, dur);
                             if !segments.is_empty() {
-                                let looping = s.autoplay == crate::prefs::Autoplay::Loop;
                                 skipped_to_end |= skip_segment(
                                     &mut conn,
                                     &segments,
@@ -3070,43 +3112,83 @@ pub fn spawn_watcher(
                     } else {
                         conn.get_bool("eof-reached").unwrap_or(false)
                     } || skipped_to_end;
-                    if eof
+                    // A stream that cut out ends like a finished video, or
+                    // waits for data that never comes: get fresh streams and
+                    // go on from the same place.
+                    let recoverable = !live
                         && !skipped_to_end
-                        && !innertube_retried
-                        && cur_resolved
-                            .as_ref()
-                            .is_some_and(|r| r.source == stream::StreamSource::Innertube)
-                        && video_started_at.elapsed() < Duration::from_secs(30)
-                        && dur.is_some_and(|d| d > 35.0 && last.0 < d - 10.0)
-                    {
-                        record_fastpath_failure();
-                        innertube_retried = true;
-                        conn.clear_observed("eof-reached");
-                        let srv_res = resident_socket_up().then(|| {
-                            resolve_via_server(&cur.id, &s.sub_langs, cur.kind == yt::Kind::Live)
+                        && !quit_sent
+                        && card_until.is_none()
+                        && jump.is_none();
+                    let interrupted = recoverable
+                        && eof
+                        && conn.get_f64("time-pos").is_some_and(|p| {
+                            last = (p, dur);
+                            player::premature_eof(p, dur)
                         });
-                        match load_resolved_or_fallback(
-                            &mut conn,
-                            &player,
-                            &s,
-                            LoadTarget {
-                                tile: &cur,
-                                height: cur_height,
-                                start: last.0,
-                            },
-                            srv_res,
-                            &mut cur_chapter_file,
-                        ) {
-                            Ok(next_res) => {
-                                cur_resolved = next_res.map(|(r, _)| r);
-                                video_started_at = Instant::now();
-                                continue;
+                    let waiting = recoverable
+                        && !eof
+                        && conn.observed_bool("paused-for-cache") == Some(true)
+                        && conn.get_bool("pause") == Some(false);
+                    let stalled = if waiting {
+                        if let Some(p) = conn.get_f64("time-pos") {
+                            last = (p, dur);
+                        }
+                        let cached = conn.get_f64("demuxer-cache-time").unwrap_or(-1.0);
+                        stall.waiting(Instant::now(), last.0, cached)
+                    } else {
+                        stall = Stall::default();
+                        false
+                    };
+                    if interrupted || stalled {
+                        let mut gone = false;
+                        if player::may_recover(last.0, reloaded_at) {
+                            reloaded_at = Some(last.0);
+                            stall = Stall::default();
+                            pending_reattach = None;
+                            match reload_streams(
+                                &mut conn,
+                                &player,
+                                &s,
+                                LoadTarget {
+                                    tile: &cur,
+                                    height: cur_height,
+                                    start: last.0,
+                                },
+                                cur_resolved.as_ref().map(|r| r.source),
+                                video_started_at.elapsed() < Duration::from_secs(30),
+                                &mut cur_chapter_file,
+                            ) {
+                                Ok(next_res) => {
+                                    cur_resolved = next_res;
+                                    video_started_at = Instant::now();
+                                    continue;
+                                }
+                                Err(()) => gone = true,
                             }
-                            Err(()) => {
-                                initial_load_failed = !started_any_playback;
+                        }
+                        ended.positions.push((cur.id.clone(), last.0, last.1));
+                        if !gone {
+                            let _ = conn.command(&[Arg::Str("quit")]);
+                        }
+                        player.reap_or_kill(Duration::from_secs(1));
+                        if gone {
+                            let (status, stopped_by_app, _) = player.failure_info(Duration::ZERO);
+                            // Closed by the viewer meanwhile: nothing to say.
+                            if stopped_by_app || status.is_some_and(|s| s.success()) {
                                 break 'videos;
                             }
                         }
+                        ended.error = Some("Stream interrupted. Your place is saved.".into());
+                        break 'videos;
+                    }
+                    if eof && looping && !skipped_to_end {
+                        skipped.clear();
+                        reloaded_at = None;
+                        conn.clear_observed("eof-reached");
+                        let _ =
+                            conn.command(&[Arg::Str("seek"), Arg::Num(0.0), Arg::Str("absolute")]);
+                        continue;
                     }
                     // The end: "Up next" counts down five seconds.
                     if eof && !quit_sent && !next_pending && card_until.is_none() && jump.is_none()
@@ -3381,6 +3463,19 @@ mod player_tests {
             classify_player_error(status, false, "unknown failure", false),
             Some("Could not play this video")
         );
+    }
+
+    #[test]
+    fn a_stall_counts_only_while_nothing_arrives() {
+        let t0 = Instant::now();
+        let after = |s: u64| t0 + Duration::from_secs(s);
+        let mut stall = Stall::default();
+        assert!(!stall.waiting(t0, 24.0, 24.5));
+        assert!(!stall.waiting(after(29), 24.0, 24.5));
+        // A slow connection still fills the cache: it is not stalled.
+        assert!(!stall.waiting(after(31), 24.0, 25.0));
+        assert!(!stall.waiting(after(60), 24.0, 25.0));
+        assert!(stall.waiting(after(61), 24.0, 25.0));
     }
 
     #[test]

@@ -107,6 +107,14 @@ local function checkpoint(force, finished)
     if #id ~= 11 or id:find("[^%w_-]") then return end
     local pos = mp.get_property_number("time-pos")
     local dur = mp.get_property_number("duration", 0)
+    if finished then
+        -- A stream that cut out also ends in mpv's eyes: only the last frame
+        -- counts as watched (same rule as premature_eof in player.rs).
+        local same = last_point and last_point.id == id and last_point or {}
+        local at_pos = pos or same.pos or 0
+        local total = dur and dur > 0 and dur or same.dur or 0
+        finished = total - at_pos <= math.min(total * 0.1, 2)
+    end
     if pos and pos >= 0 and pos < math.huge then
         local ended = finished or (last_point and last_point.id == id and last_point.finished)
         last_point = {id=id, pos=pos, dur=dur or 0, finished=ended}
@@ -867,8 +875,9 @@ local function pill(a, x, y, w, h, label, focused)
         x + w / 2, y + h / 2, focused and 1 or 0, focused and "00" or "30", label))
 end
 
-local thumb_at = nil -- where the thumbnail overlay was put (x, y)
+local thumb_at = nil -- how the thumbnail overlay was put ("path x y w h")
 
+-- The picture fills the frame in screen pixels, whatever size it was made at.
 local function place_thumb(x, y)
     if not card or not card.thumb then
         if thumb_at then mp.commandv("overlay-remove", 7); thumb_at = nil end
@@ -878,10 +887,18 @@ local function place_thumb(x, y)
     local sx = (dims.w or W) / W
     local sy = (dims.h or H) / H
     local px, py = math.floor(x * sx), math.floor(y * sy)
-    if thumb_at and thumb_at[1] == px and thumb_at[2] == py then return end
+    local dw, dh = math.floor(TW * sx + 0.5), math.floor(TH * sy + 0.5)
     local t = card.thumb
-    mp.commandv("overlay-add", 7, px, py, t.path, 0, "bgra", t.w, t.h, t.w * 4)
-    thumb_at = { px, py }
+    local key = table.concat({ t.path, t.w, t.h, px, py, dw, dh }, " ")
+    if thumb_at == key then return end
+    -- The frame's size and the picture's differ by a pixel of rounding at most
+    -- when it was made for this screen: no scaling then. An older mpv does
+    -- not scale overlays at all.
+    local fits = math.abs(dw - t.w) <= 1 and math.abs(dh - t.h) <= 1
+    if fits or not mp.commandv("overlay-add", 7, px, py, t.path, 0, "bgra", t.w, t.h, t.w * 4, dw, dh) then
+        mp.commandv("overlay-add", 7, px, py, t.path, 0, "bgra", t.w, t.h, t.w * 4)
+    end
+    thumb_at = key
 end
 
 render_card = function(a)
@@ -948,10 +965,8 @@ mp.register_script_message("cattube-card", function(cmd, a1, a2, a3, a4, a5)
             thumb = { path = a3, w = tonumber(a4), h = tonumber(a5) }
         end
         card = { kind = "next", label = a1, left = tonumber(a2) or 0, focus = 1, thumb = thumb }
-        thumb_at = nil
     elseif cmd == "thumb" and card and a1 and tonumber(a2) and tonumber(a3) then
         card.thumb = {path=a1, w=tonumber(a2), h=tonumber(a3)}
-        thumb_at = nil
     elseif cmd == "count" and card then
         card.left = tonumber(a1) or card.left
     elseif cmd == "still" then
@@ -960,7 +975,6 @@ mp.register_script_message("cattube-card", function(cmd, a1, a2, a3, a4, a5)
             thumb = { path = a2, w = tonumber(a3), h = tonumber(a4) }
         end
         card = { kind = "still", label = a1, focus = 1, thumb = thumb }
-        thumb_at = nil
     elseif cmd == "hide" then
         card_hide()
     end
@@ -1555,6 +1569,8 @@ local function loading(on)
 end
 
 loading(true)
+-- CatTube is getting fresh streams for a video that cut out.
+mp.register_script_message("cattube-loading", function() loading(true) end)
 mp.register_event("start-file", function() loading(true) end)
 mp.register_event("playback-restart", function()
     if not mp.get_property_bool("paused-for-cache", false) then loading(false) end
@@ -1565,7 +1581,7 @@ mp.register_event("end-file", function(event)
 end)
 mp.register_event("shutdown", function() checkpoint(true, false) end)
 mp.observe_property("eof-reached", "bool", function(_, eof)
-    if eof and mp.get_property("loop-file", "no") ~= "inf" then checkpoint(true, true) end
+    if eof then checkpoint(true, true) end
 end)
 mp.register_event("seek", function()
     if last_point then last_point.finished = false end
@@ -1581,6 +1597,12 @@ mp.register_event("playback-restart", function()
 end)
 mp.observe_property("paused-for-cache", "bool", function(_, waiting)
     if waiting then loading(true) elseif mp.get_property("time-pos") then loading(false) end
+end)
+
+-- Pictures follow the screen when its size changes (a new video mode).
+mp.observe_property("osd-dimensions", "native", function()
+    if card then render() end
+    if related then related_overlays(related.atlas) end
 end)
 
 -- Settings -> About -> Player statistics: what a TV box is really doing, once

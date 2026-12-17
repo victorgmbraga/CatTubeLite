@@ -92,6 +92,9 @@ pub fn translate(text: &str) -> &str {
         "Non-music part in a music video" => "Trecho sem música em clipe musical",
         "Off-topic filler" => "Conteúdo fora do assunto",
         "Hook or greeting" => "Chamada ou saudação",
+        "Stream interrupted. Your place is saved." => {
+            "A reprodução foi interrompida. Sua posição foi salva."
+        }
         "Could not play this video" => "Não foi possível reproduzir este vídeo",
         "The video took too long to start" => "O vídeo demorou demais para começar",
         "This video is not available" => "Este vídeo não está disponível",
