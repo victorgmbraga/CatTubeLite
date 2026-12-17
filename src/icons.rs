@@ -6,7 +6,7 @@
 //!
 //! Icon names used in config/settings: wifi, bluetooth, speaker, muted,
 //! volume-down, volume-up, gear, power, moon, search, home, grid, display,
-//! play, media, game, music, stream, browser, tv, cat, cattube, lock, chevron, check,
+//! play, media, game, music, stream, browser, tv, lock, chevron, check,
 //! refresh, disk, globe, spark, store, android, cast, keyboard, palette,
 //! phone, remote, download, trash, usb, plus, close, back.
 //! Anything else is drawn as a monogram.
@@ -167,25 +167,6 @@ pub fn draw<H: Copy>(c: &Canvas<H>, name: &str, cx: f32, cy: f32, size: f32, col
             }
         }
         "play" => c.polygon(&[at(-0.45, -0.75), at(0.75, 0.0), at(-0.45, 0.75)], color),
-        // The brand mark: a cat's head that is also a TV: the screen is the
-        // face, two ears on top. "cattube" puts a play triangle on
-        // the screen instead of the face (the media app).
-        "cat" | "cattube" => {
-            let (x0, y0) = at(-0.86, -0.42);
-            c.outline(c.r(x0, y0, 1.72 * u, 1.2 * u), 0.32 * u, w, color);
-            c.polygon(
-                &[at(-0.86, -0.18), at(-0.66, -0.98), at(-0.22, -0.42)],
-                color,
-            );
-            c.polygon(&[at(0.86, -0.18), at(0.66, -0.98), at(0.22, -0.42)], color);
-            if name == "cat" {
-                c.circle(cx - 0.36 * u, cy + 0.06 * u, 0.12 * u, color);
-                c.circle(cx + 0.36 * u, cy + 0.06 * u, 0.12 * u, color);
-                c.polygon(&[at(-0.1, 0.3), at(0.1, 0.3), at(0.0, 0.42)], color);
-            } else {
-                c.polygon(&[at(-0.2, -0.08), at(0.34, 0.17), at(-0.2, 0.42)], color);
-            }
-        }
         "media" => {
             c.ring(cx, cy, 0.85 * u, w, color);
             c.polygon(&[at(-0.25, -0.4), at(0.45, 0.0), at(-0.25, 0.4)], color);

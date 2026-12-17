@@ -305,27 +305,20 @@ fn backdrop(c: &C, v: &View, tile: Option<&Tile>) {
 // ---------------------------------------------------------------- header
 
 /// The app's mark: the logo given at build time (`CATTUBE_LOGO`), else
-/// CatTube's red tile with a play triangle and cat ears.
+/// Loveseat's own sofa in the accent colour.
 fn mark(c: &C, x: f32, cy: f32, size: f32, alpha: u8) {
+    let tint = Color32::from_white_alpha(alpha);
     if let Some((tex, [w, h])) = crate::brand::logo(&c.ctx) {
         // Fit the logo's height to the mark's, keeping its shape.
         let lh = size;
         let lw = (lh * w / h).min(size * 2.0);
-        c.image(
-            c.r(x, cy - lh / 2.0, lw, lh),
-            tex,
-            egui::Color32::from_white_alpha(alpha),
-        );
-        return;
+        c.image(c.r(x, cy - lh / 2.0, lw, lh), tex, tint);
+    } else if let Some((tex, [w, h])) = crate::brand::mark(&c.ctx) {
+        // Wider than tall: a little over the square it stands for.
+        let mw = size * 34.0 / 30.0;
+        let mh = mw * h / w;
+        c.image(c.r(x + (size - mw) / 2.0, cy - mh / 2.0, mw, mh), tex, tint);
     }
-    icons::draw(
-        c,
-        "cattube",
-        x + size / 2.0,
-        cy,
-        size,
-        theme::rgba(theme::accent_rgb(), alpha),
-    );
 }
 
 /// Mark, the tab bar and the Settings button. `focus`: the pill with focus

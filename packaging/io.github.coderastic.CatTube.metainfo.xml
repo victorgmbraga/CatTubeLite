@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
   <id>io.github.coderastic.CatTube</id>
-  <name>CatTube</name>
+  <name>Loveseat</name>
   <summary>YouTube for the TV, driven with a remote</summary>
   <developer id="io.github.coderastic">
     <name>coderastic</name>
@@ -10,7 +10,7 @@
   <project_license>MIT</project_license>
   <description>
     <p>
-      CatTube is a YouTube app for a Linux computer under the TV. It opens
+      Loveseat is a YouTube app for a Linux computer under the TV. It opens
       full screen and you use it with arrows, OK and Back: a remote, a
       keyboard or a game controller. There are no ads.
     </p>
@@ -20,7 +20,8 @@
       <li>A player made for the remote, with quality, subtitles and chapters</li>
       <li>SponsorBlock skips sponsors and intros</li>
     </ul>
-    <p>CatTube is not made by or connected to YouTube or Google.</p>
+    <p>Loveseat is a lightweight fork of CatTube, by coderastic.</p>
+    <p>Loveseat is not made by or connected to YouTube or Google.</p>
   </description>
   <launchable type="desktop-id">io.github.coderastic.CatTube.desktop</launchable>
   <url type="homepage">https://github.com/victorgmbraga/CatTubeLite</url>

@@ -1,4 +1,4 @@
-//! CatTube: a native Linux YouTube app for TV screens and remotes.
+//! Loveseat (a fork of CatTube): a native Linux YouTube app for TV screens and remotes.
 //!
 //! One full-screen window, driven with arrows, OK (Enter) and Back (Esc).
 //! The screens' logic lives in `cattube_core::tube`; this file runs the
@@ -1441,7 +1441,7 @@ fn renderer() -> (eframe::Renderer, bool) {
     )
 }
 
-const HELP: &str = "cattube {VERSION}: a native Linux YouTube app for TV screens
+const HELP: &str = "Loveseat {VERSION}: a native Linux YouTube app for TV screens
 and remotes. https://github.com/victorgmbraga/CatTubeLite
 
 Usage: cattube [--windowed] [--section NAME | --play VIDEO_ID]
@@ -1479,13 +1479,13 @@ fn main() -> eframe::Result {
         );
         return Ok(());
     }
-    // The phone remote is gone from CatTubeLite: its flags must not open
+    // The phone remote is gone from Loveseat: its flags must not open
     // the window (a TV shell may still start `--remote` as a service).
     if let Some(flag) = args
         .iter()
         .find(|a| matches!(a.as_str(), "--remote" | "--tv-code" | "--pair"))
     {
-        eprintln!("cattube: {flag}: CatTubeLite has no phone remote");
+        eprintln!("cattube: {flag}: Loveseat has no phone remote");
         std::process::exit(2);
     }
     if args.iter().any(|a| a == "--stop") {

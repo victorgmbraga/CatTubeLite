@@ -1,20 +1,20 @@
 <p align="center">
-  <img src="packaging/io.github.coderastic.CatTube.svg" width="128" alt="CatTubeLite">
+  <img src="packaging/io.github.coderastic.CatTube.svg" width="128" alt="Loveseat">
 </p>
 
 <p align="center">
   <a href="README.md">English</a> · <strong>Português (BR)</strong>
 </p>
 
-# CatTubeLite
+# Loveseat
 
-Um fork leve do [CatTube](https://github.com/coderastic/CatTube) — aplicativo nativo de YouTube para Linux feito para TVs e controles remotos — otimizado para TV boxes Linux ARM64 com hardware limitado (como o BTV9 com GPU Mali-450 e 1–2 GiB de RAM), mantendo compatibilidade total com desktops Linux.
+O **Loveseat** (antes CatTubeLite) é um fork leve do [CatTube](https://github.com/coderastic/CatTube) — aplicativo nativo de YouTube para Linux feito para TVs e controles remotos — otimizado para TV boxes Linux ARM64 com hardware limitado (como o BTV9 com GPU Mali-450 e 1–2 GiB de RAM), mantendo compatibilidade total com desktops Linux.
 
 Assim como o CatTube original, abre em tela cheia, funciona com setas, OK e Voltar no controle remoto ou teclado (e controles de videogame no CatosTV), não exibe anúncios e reproduz vídeos via `mpv` com SponsorBlock. Este fork tira o que depende de conta do YouTube ou do celular: login, comentários, chat ao vivo, contagem de dislikes e controle pelo celular.
 
 ## O que mudou neste fork
 
-O CatTubeLite parte do CatTube `1.0.4`, traz as correções de reprodução e legendas das versões `1.0.5` e `1.0.6` que servem ao fork e reúne estas frentes de mudanças voltadas para desempenho, estabilidade e menor uso de CPU/GPU/RAM:
+O Loveseat parte do CatTube `1.0.4`, traz as correções de reprodução e legendas das versões `1.0.5` e `1.0.6` que servem ao fork e reúne estas frentes de mudanças voltadas para desempenho, estabilidade e menor uso de CPU/GPU/RAM:
 
 ### Interface plana e renderização leve
 - **Tema plano em preto puro (`FLAT`):** remove fundos animados, backdrops borrados, camadas translúcidas de vidro, sombras suaves, brilhos especulares, overdraw redundante e dithering no fragment shader (`dithering: false`), evitando passagens caras em GPUs como a Mali-450.
@@ -39,14 +39,14 @@ O CatTubeLite parte do CatTube `1.0.4`, traz as correções de reprodução e le
 - **Ciclo de vida e IPC do `mpv` endurecidos:** `PlayerHandle` compartilhado com detecção precoce de saída e `reap_or_kill` com limite de tempo, correção de leituras parciais e EOF no `IpcConn`, fallbacks para versões mais antigas do `mpv` (`loadfile` `< 0.38` e `overlay-add` `< 0.39`), escape ASS e truncamento UTF-8 seguro no OSD e correção da largura da miniatura de *Up Next* (`256 px`).
 - **Correções de bugs:** elimina panics ao encolher sugestões de busca ou redimensionar thumbnails com proporções extremas, evita travar o teclado em buscas vazias, corrige o pulo de outros do SponsorBlock no fim do vídeo, corrige a primeira execução com `--play` e salvamento de velocidade ao sair, evita sobrescrita de contas reais ao atualizar perfil, corrige arredondamento em `views_text` e completa traduções do menu de vídeo, selo `LIVE` e idioma das sugestões.
 - **Escritas atômicas:** grava checkpoints, `positions.conf` mesclado, histórico de buscas, backdrops borrados e downloads de ferramentas usando arquivos temporários únicos e `rename` atômico. As configurações também são forçadas para o disco e resistem a uma queda de energia.
-- **Um player por vez:** os processos do CatTube (o app, `--play`) se coordenam pelo socket do `mpv`. Quem inicia um vídeo salva a posição atual e fecha antes o player do outro.
+- **Um player por vez:** os processos do Loveseat (o app, `--play`) se coordenam pelo socket do `mpv`. Quem inicia um vídeo salva a posição atual e fecha antes o player do outro.
 - **Ferramentas verificadas:** `yt-dlp` e Deno são conferidos com o SHA-256 publicado antes do uso. O Deno é instalado de forma atômica, testado antes de ser ativado, reparado após uma instalação interrompida e verificado para atualização a cada 30 dias.
 - **Tarefas em segundo plano resilientes:** uma tarefa que falha não derruba mais o worker, e a tela que a aguardava mostra um erro em vez de ficar carregando para sempre.
 
 ### Menos funções
-- **Sem login:** o CatTubeLite nunca entra numa conta do YouTube e não guarda tokens. Saíram a tela de login, as contas, as abas Playlists e Canais da conta e as ações Curtir / Não curtir / Assistir mais tarde. Inscrições e Favoritos existem, mas ficam só na TV (veja [Recursos](#recursos)). Um `~/.config/cattube/accounts.conf` que tenha sobrado do CatTube original é ignorado; pode apagá-lo se não precisar mais dele.
+- **Sem login:** o Loveseat nunca entra numa conta do YouTube e não guarda tokens. Saíram a tela de login, as contas, as abas Playlists e Canais da conta e as ações Curtir / Não curtir / Assistir mais tarde. Inscrições e Favoritos existem, mas ficam só na TV (veja [Recursos](#recursos)). Um `~/.config/cattube/accounts.conf` que tenha sobrado do CatTube original é ignorado; pode apagá-lo se não precisar mais dele.
 - **Sem comentários, chat ao vivo nem contagem de dislikes:** o player não tem mais os botões Comentários e Chat, e o menu do vídeo não consulta mais o Return YouTube Dislike.
-- **Sem controle pelo celular:** o app do YouTube no celular não pareia nem transmite mais para o CatTubeLite. Saíram a opção Vincular celular, a variável `CATTUBE_CAST_ENABLED_FILE` e o serviço `--remote`; `--remote`, `--tv-code` e `--pair` agora saem com código 2 sem abrir janela. Um `~/.config/cattube/remote.conf` que tenha sobrado é ignorado.
+- **Sem controle pelo celular:** o app do YouTube no celular não pareia nem transmite mais para o Loveseat. Saíram a opção Vincular celular, a variável `CATTUBE_CAST_ENABLED_FILE` e o serviço `--remote`; `--remote`, `--tv-code` e `--pair` agora saem com código 2 sem abrir janela. Um `~/.config/cattube/remote.conf` que tenha sobrado é ignorado.
 - **Sem árabe:** a interface fica em inglês ou em português do Brasil, e um `language = ar` que tenha sobrado no `settings.conf` abre em inglês. O suporte a árabe saiu por completo: a fonte embutida Noto Sans Arabic, o reshaping e o layout da direita para a esquerda, e o layout árabe do teclado. Títulos em árabe podem aparecer como quadrados ou com as letras na ordem errada. Na escolha do idioma das legendas, o português ocupa o lugar do árabe.
 - **O que continua:** Início (transmissões ao vivo e tópicos populares do YouTube), Inscrições, Favoritos e Histórico (guardados na TV), Busca, páginas de canais e playlists, SponsorBlock e Próximo vídeo.
 
@@ -69,7 +69,7 @@ Em **Settings → Playback → Interface language** é possível escolher **Port
 
 ## Compilação e instalação
 
-O CatTubeLite é compilado a partir do código-fonte. São necessários Rust (edition 2024), `mpv`, `curl` e Python 3.
+O Loveseat é compilado a partir do código-fonte. São necessários Rust (edition 2024), `mpv`, `curl` e Python 3.
 
 ```sh
 git clone https://github.com/victorgmbraga/CatTubeLite.git
@@ -92,16 +92,16 @@ tar -xzf dist/cattube-*-"$(uname -m)".tar.gz -C dist
 dist/cattube-*-"$(uname -m)"/install.sh
 ```
 
-Por padrão, o CatTubeLite é compilado sem o renderizador `wgpu` (Vulkan), em todas as arquiteturas: ele desenha com OpenGL e o binário fica cerca de 31% menor. Para uma compilação de PC com Vulkan, use `cargo build --release --features wgpu` ou `CATTUBE_WGPU=1 packaging/tarball.sh`.
+Por padrão, o Loveseat é compilado sem o renderizador `wgpu` (Vulkan), em todas as arquiteturas: ele desenha com OpenGL e o binário fica cerca de 31% menor. Para uma compilação de PC com Vulkan, use `cargo build --release --features wgpu` ou `CATTUBE_WGPU=1 packaging/tarball.sh`.
 
 ### Nome e logo próprios
 
-Para uma compilação só sua, duas variáveis de compilação trocam o nome e o logo do app. Sem elas, nada muda, e os pacotes publicados pelo CI mantêm sempre o nome e a marca do CatTube.
+Para uma compilação só sua, duas variáveis de compilação trocam o nome e o logo do app. Sem elas, nada muda, e os pacotes publicados pelo CI mantêm sempre o nome e a marca do Loveseat.
 
 | Variável | O que muda |
 |---|---|
 | `CATTUBE_NAME` | O nome no título da janela, no cabeçalho, nas Configurações e no atalho (menus e lançadores) |
-| `CATTUBE_LOGO` | Um PNG que aparece no lugar da marca do gato (no cabeçalho e nas telas de canal e de Configurações) e também é instalado como ícone do atalho |
+| `CATTUBE_LOGO` | Um PNG que aparece no lugar da marca do sofá (no cabeçalho e nas telas de canal e de Configurações) e também é instalado como ícone do atalho |
 
 Gere o pacote com elas e instale como de costume (no aparelho de TV também, em `aarch64`):
 
@@ -112,9 +112,9 @@ dist/cattube-*-"$(uname -m)"/install.sh
 ```
 
 - **O logo:** precisa ser PNG (SVG não é aceito), quadrado ou mais largo que alto, com fundo transparente e pelo menos 256 px de altura. No app, ele aparece na altura da marca original, mantendo as proporções. Se o arquivo não existir ou não for PNG, a compilação para com um erro.
-- **Instalar por cima de uma instalação anterior:** o `install.sh` copia só o ícone que o pacote tem (`share/pixmaps/io.github.coderastic.CatTube.png` para um logo, o SVG do gato no caso contrário) e remove o outro, deixado por uma instalação anterior.
+- **Instalar por cima de uma instalação anterior:** o `install.sh` copia só o ícone que o pacote tem (`share/pixmaps/io.github.coderastic.CatTube.png` para um logo, o SVG do sofá no caso contrário) e remove o outro, deixado por uma instalação anterior.
 - **Um `cargo build` comum:** lê as mesmas variáveis, mas aí só o app muda. O atalho e o ícone vêm do `packaging/tarball.sh`.
-- **O que continua igual:** o comando `cattube`, as pastas `~/.config/cattube` e `~/.local/share/cattube` e o identificador interno `io.github.coderastic.CatTube` (app id da janela e nome do arquivo do atalho). As configurações, o histórico e a CatosTV continuam funcionando como antes.
+- **O que continua igual:** (também depois da troca de CatTube para Loveseat) o comando `cattube`, as pastas `~/.config/cattube` e `~/.local/share/cattube` e o identificador interno `io.github.coderastic.CatTube` (app id da janela e nome do arquivo do atalho). As configurações, o histórico e a CatosTV continuam funcionando como antes.
 
 O arquivo do logo fica por sua conta: este repositório não traz nenhum logo de terceiros. Não redistribua uma compilação com o nome ou o logo de outra empresa.
 
@@ -137,7 +137,7 @@ CATTUBE_MAX_HEIGHT=1080 CATTUBE_CODECS=avc,vp9 packaging/tarball.sh
 
 O pacote não inclui `mpv`, `curl` nem Python 3, que precisam estar instalados no aparelho.
 
-Na primeira execução, o CatTubeLite baixa sua própria cópia do [yt-dlp](https://github.com/yt-dlp/yt-dlp) e do [Deno](https://deno.com) (usando o binário nativo ARM64 em `aarch64`) em `~/.local/share/cattube`, verifica os arquivos e os mantém atualizados automaticamente. O yt-dlp também é descompactado ao lado do arquivo único (`yt-dlp.d`, cerca de 16 MB), para que o Python guarde os módulos compilados em vez de compilá-los de novo a cada vídeo; cada vídeo abre mais rápido, cerca de 0,6 s num PC e mais num aparelho de TV.
+Na primeira execução, o Loveseat baixa sua própria cópia do [yt-dlp](https://github.com/yt-dlp/yt-dlp) e do [Deno](https://deno.com) (usando o binário nativo ARM64 em `aarch64`) em `~/.local/share/cattube`, verifica os arquivos e os mantém atualizados automaticamente. O yt-dlp também é descompactado ao lado do arquivo único (`yt-dlp.d`, cerca de 16 MB), para que o Python guarde os módulos compilados em vez de compilá-los de novo a cada vídeo; cada vídeo abre mais rápido, cerca de 0,6 s num PC e mais num aparelho de TV.
 
 > Este fork não distribui pacotes Flatpak nem AppImage. Para esses formatos, veja o projeto original, [coderastic/CatTube](https://github.com/coderastic/CatTube).
 
@@ -147,7 +147,7 @@ Na primeira execução, o CatTubeLite baixa sua própria cópia do [yt-dlp](http
 |---|---|---|
 | `CATTUBE_HWDEC` | um valor de `--hwdec` do mpv (`v4l2m2m-copy`, `vaapi`, `no`…) | Força o decodificador de vídeo. Sem ela, um `hwdec=` no seu `mpv.conf` (`~/.config/mpv/` ou `/etc/mpv/`) é usado como está; sem nenhum dos dois, aparelhos de baixo desempenho recebem `auto-safe` e os demais o padrão do mpv. O `auto-safe` não inclui o `v4l2m2m-copy`, que alguns TV boxes precisam: defina-o no `mpv.conf` ou aqui |
 | `CATTUBE_JS_RUNTIME` | `quickjs:/usr/bin/qjs`, `deno:/caminho`, `node:/caminho`… | Substitui o runtime JavaScript passado ao `yt-dlp`. Sem ela, dispositivos com pouca RAM (`<= 1,5 GiB`) priorizam `qjs`/`quickjs` do sistema (mantido residente via `ytdl-jsc-qjs.js`), enquanto aparelhos com mais memória procuram `deno` do sistema, seu próprio `deno`, `qjs`/`quickjs` do sistema e, por fim, `node` |
-| `CATTUBE_YTDL_RESIDENT` | `0` | Desliga o `yt-dlp` residente. Por padrão o CatTubeLite mantém um `yt-dlp` (e um Deno ou QuickJS com as funções do player do YouTube prontas) carregado entre vídeos, e o vídeo abre em cerca de um terço do tempo numa TV box, ao custo de ~100 MB de RAM (menor com QuickJS) |
+| `CATTUBE_YTDL_RESIDENT` | `0` | Desliga o `yt-dlp` residente. Por padrão o Loveseat mantém um `yt-dlp` (e um Deno ou QuickJS com as funções do player do YouTube prontas) carregado entre vídeos, e o vídeo abre em cerca de um terço do tempo numa TV box, ao custo de ~100 MB de RAM (menor com QuickJS) |
 | `CATTUBE_YTDL_DIRECT` | `0` | Desativa a extração direta de streams via servidor residente e volta para o `ytdl_hook` do `mpv` (desativando a abertura paralela em `idle`, troca instantânea de qualidade e pré-resolução do próximo vídeo) |
 | `CATTUBE_FASTPATH` | `0` | Desativa o fast-path direto no `/player` do InnerTube para VODs (o cliente `VISIONOS` com um `visitorData`: evita Python/`yt-dlp`/JS quando URLs adaptativas diretas funcionam e o vídeo e o áudio respondem a um probe `Range` no meio do arquivo) |
 | `CATTUBE_LOW_POWER` | `1` / `0` | Força o perfil de baixo desempenho ou padrão (detectado por RAM, GPU e arquitetura quando não definido). Entre outras coisas, no baixo desempenho os cards usam as imagens de 320×180 do YouTube (`mqdefault`) em vez das de 480×360 com faixas pretas: um terço dos pixels para decodificar, download menor e card mais nítido |
@@ -191,4 +191,4 @@ A pasta de cache também guarda `home.txt`, a última página inicial: ela apare
 
 ## Licença
 
-MIT — veja [`LICENSE`](LICENSE). As fontes embutidas Inter (reduzida a latim, grego e cirílico por `packaging/subset-fonts.sh`) e Noto Emoji usam a licença SIL Open Font License (avisos em [`assets/fonts/`](assets/fonts/)). O CatTubeLite não é desenvolvido nem afiliado ao YouTube ou ao Google.
+MIT — veja [`LICENSE`](LICENSE). As fontes embutidas Inter (reduzida a latim, grego e cirílico por `packaging/subset-fonts.sh`) e Noto Emoji usam a licença SIL Open Font License (avisos em [`assets/fonts/`](assets/fonts/)). O Loveseat não é desenvolvido nem afiliado ao YouTube ou ao Google.
