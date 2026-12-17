@@ -21,7 +21,7 @@ use crate::osk::{Edge, Osk, OskEvent};
 use crate::scan::Scan;
 use crate::youtube::{Details, Kind, Page, Shelf, Tile, feeds};
 
-/// The tabs, in order. CatTubeLite has no YouTube sign-in: Home shows
+/// The tabs, in order. Loveseat has no YouTube sign-in: Home shows
 /// YouTube's signed-out picks; Subscriptions, Favorites and History are
 /// kept on this TV.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Prepare a Debian container to build and test CatTubeLite. Building on
+# Prepare a Debian container to build and test Loveseat. Building on
 # Debian 12 keeps the binary compatible with systems from glibc 2.36 on.
 set -eu
 RUST_VERSION="${RUST_VERSION:-1.100.0}"

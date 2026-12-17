@@ -1004,7 +1004,7 @@ impl App {
                     self.toast(ctx, &err);
                 }
                 // Fresh progress must not steal focus from another window.
-                // Home has no logged-in personalization in CatTubeLite, so only
+                // Home has no logged-in personalization in Loveseat, so only
                 // History needs a reload; resume markers update via Msg::Positions.
                 if self.tube.section == Section::History
                     && let Some(id) = self.tube.section.browse_id()
@@ -1384,7 +1384,7 @@ fn save_positions(data: &std::path::Path, ended: &[(String, f64, Option<f64>)]) 
 }
 
 /// `--feed home`: Home's videos, one per line, for a TV home screen.
-/// Exit 2 for a list that needs a YouTube account (CatTubeLite has
+/// Exit 2 for a list that needs a YouTube account (Loveseat has
 /// none), 1 when YouTube did not answer.
 fn feed(which: &str) -> i32 {
     if !matches!(which, "home" | "recommended") {
@@ -1442,7 +1442,7 @@ fn renderer() -> (eframe::Renderer, bool) {
 }
 
 const HELP: &str = "Loveseat {VERSION}: a native Linux YouTube app for TV screens
-and remotes. https://github.com/victorgmbraga/CatTubeLite
+and remotes. https://github.com/victorgmbraga/Loveseat
 
 Usage: cattube [--windowed] [--section NAME | --play VIDEO_ID]
        cattube --feed home

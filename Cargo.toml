@@ -8,7 +8,7 @@ version = "1.2.0"
 edition = "2024"
 license = "MIT"
 description = "A native Linux YouTube app for TV screens and remotes"
-repository = "https://github.com/victorgmbraga/CatTubeLite"
+repository = "https://github.com/victorgmbraga/Loveseat"
 
 [[bin]]
 name = "cattube"
