@@ -72,8 +72,8 @@ Choose **Settings → Playback → Interface language** for **Português (Brasil
 Loveseat is built from source. You need Rust (edition 2024), `mpv`, `curl`, and Python 3.
 
 ```sh
-git clone https://github.com/victorgmbraga/CatTubeLite.git
-cd CatTubeLite
+git clone https://github.com/victorgmbraga/Loveseat.git
+cd Loveseat
 cargo build --release --locked
 ./target/release/cattube
 ```

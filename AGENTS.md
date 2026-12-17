@@ -1,6 +1,6 @@
 # Instruções para agentes
 
-**Loveseat** (repositório `CatTubeLite`) é um fork leve do CatTube (Rust + `egui` + `mpv`/OSD Lua) otimizado para TV boxes Linux ARM64 com hardware limitado (1–2 GiB de RAM, GPU Mali-450), mantendo compatibilidade com desktops Linux.
+**Loveseat** (antes CatTubeLite) é um fork leve do CatTube (Rust + `egui` + `mpv`/OSD Lua) otimizado para TV boxes Linux ARM64 com hardware limitado (1–2 GiB de RAM, GPU Mali-450), mantendo compatibilidade com desktops Linux.
 
 Commits, pull requests, mensagens da interface e respostas devem ser em português do Brasil (pt-BR).
 

@@ -72,8 +72,8 @@ Em **Settings → Playback → Interface language** é possível escolher **Port
 O Loveseat é compilado a partir do código-fonte. São necessários Rust (edition 2024), `mpv`, `curl` e Python 3.
 
 ```sh
-git clone https://github.com/victorgmbraga/CatTubeLite.git
-cd CatTubeLite
+git clone https://github.com/victorgmbraga/Loveseat.git
+cd Loveseat
 cargo build --release --locked
 ./target/release/cattube
 ```
