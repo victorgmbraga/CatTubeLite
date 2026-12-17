@@ -2270,39 +2270,119 @@ fn attach_external_tracks(
     if !subs_on {
         let _ = conn.command(&[Arg::Str("set_property"), Arg::Str("sid"), Arg::Str("no")]);
     }
-    let pick_idx = subs_on.then(|| {
-        resolved
-            .subtitles
-            .iter()
-            .position(|sub| !sub.auto)
-            .unwrap_or(0)
-    });
+    let label = |sub: &stream::SubtitleTrack| {
+        let name = sub.name.trim().trim_end_matches(" (Original)");
+        let name = if name.is_empty() { &sub.lang } else { name };
+        if sub.auto && !name.to_lowercase().contains("auto") {
+            format!("{name} ({})", crate::i18n::tr("auto-generated"))
+        } else {
+            name.to_string()
+        }
+    };
+    let (auto, uploaded): (Vec<_>, Vec<_>) = resolved.subtitles.iter().partition(|sub| sub.auto);
     let mut names = Vec::with_capacity(resolved.subtitles.len());
-    for (i, sub) in resolved.subtitles.iter().enumerate() {
-        let label = if sub.name.trim().is_empty() {
-            &sub.lang
-        } else {
-            &sub.name
-        };
-        let flag = if pick_idx == Some(i) {
-            "select"
-        } else {
-            "auto"
-        };
-        let _ = conn.command(&[
-            Arg::Str("sub-add"),
-            Arg::Str(&sub.url),
-            Arg::Str(flag),
-            Arg::Str(label),
-            Arg::Str(&sub.lang),
-        ]);
-        names.push(label.replace(';', ","));
+    for (i, sub) in uploaded.iter().enumerate() {
+        let name = label(sub);
+        add_subtitle(conn, &sub.url, subs_on && i == 0, &name, &sub.lang);
+        names.push(name);
     }
+    // The automatic ones come after a download and a conversion, off the
+    // watcher's thread: the order here is the one they are added in.
+    let auto: Vec<_> = auto
+        .into_iter()
+        .map(|sub| stream::SubtitleTrack {
+            name: label(sub),
+            ..sub.clone()
+        })
+        .collect();
+    names.extend(auto.iter().map(|sub| sub.name.clone()));
+    let names: Vec<String> = names.iter().map(|n| n.replace(';', ",")).collect();
     let _ = conn.command(&[
         Arg::Str("script-message"),
         Arg::Str("cattube-subs"),
         Arg::Str(&names.join(";")),
     ]);
+    let generation = CAPTIONS_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    if !auto.is_empty() {
+        let job = CaptionsJob {
+            generation,
+            video_id: resolved.video_id.clone(),
+            user_agent: resolved.user_agent.clone(),
+            select: subs_on && uploaded.is_empty(),
+            tracks: auto,
+        };
+        let _ = std::thread::Builder::new()
+            .name("cattube-captions".into())
+            .spawn(move || add_auto_captions(&job, &player::player_socket()));
+    }
+}
+
+fn add_subtitle(conn: &mut mpv::IpcConn, file: &str, select: bool, name: &str, lang: &str) {
+    let _ = conn.command(&[
+        Arg::Str("sub-add"),
+        Arg::Str(file),
+        Arg::Str(if select { "select" } else { "auto" }),
+        Arg::Str(name),
+        Arg::Str(lang),
+    ]);
+}
+
+/// The newest [`CaptionsJob`]: another video, quality or reload replaces it.
+static CAPTIONS_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+struct CaptionsJob {
+    generation: u64,
+    video_id: String,
+    user_agent: String,
+    /// Subtitles are on and the video has no uploaded ones.
+    select: bool,
+    tracks: Vec<stream::SubtitleTrack>,
+}
+
+impl CaptionsJob {
+    /// The file these captions were asked for is still the one loaded.
+    fn current(&self, conn: &mut mpv::IpcConn) -> bool {
+        CAPTIONS_GENERATION.load(std::sync::atomic::Ordering::SeqCst) == self.generation
+            && conn.get_str("user-data/cattube/loaded").as_deref() == Some(&self.video_id)
+    }
+}
+
+/// Download the automatic captions, convert them (see
+/// [`stream::captions_vtt`]) and add them to the player. When that fails
+/// the player gets YouTube's own VTT.
+fn add_auto_captions(job: &CaptionsJob, socket: &Path) {
+    for (i, sub) in job.tracks.iter().enumerate() {
+        let mut req = PLAIN_AGENT.get(&stream::json3_url(&sub.url));
+        if !job.user_agent.is_empty() {
+            req = req.set("User-Agent", &job.user_agent);
+        }
+        // A file, not `memory://`: the whole text would be in `track-list`.
+        let file = read_response_text(req.call())
+            .ok()
+            .and_then(|json| stream::captions_vtt(&json))
+            .and_then(|vtt| {
+                let path = socket.with_file_name(format!(
+                    "cattube-sub-{}-{}-{i}.vtt",
+                    std::process::id(),
+                    job.generation
+                ));
+                std::fs::write(&path, vtt).ok().map(|()| path)
+            });
+        let url = file.as_deref().and_then(Path::to_str).unwrap_or(&sub.url);
+        let added = mpv::IpcConn::connect(socket).is_ok_and(|mut conn| {
+            job.current(&mut conn) && {
+                add_subtitle(&mut conn, url, job.select && i == 0, &sub.name, &sub.lang);
+                true
+            }
+        });
+        // mpv has read it whole by now.
+        if let Some(path) = &file {
+            let _ = std::fs::remove_file(path);
+        }
+        if !added {
+            return;
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3415,6 +3495,94 @@ mod player_tests {
         drop(conn);
         // 5 elements: ["loadfile", url, "replace", -1, opts] -> fallback to 4 elements without -1.
         assert_eq!(server.join().unwrap(), vec![5, 4]);
+    }
+
+    #[test]
+    fn auto_captions_are_converted_and_added_only_to_their_video() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let dir = std::env::temp_dir().join(format!("cattube-captions-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let socket = dir.join("mpv.sock");
+        let web = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", web.local_addr().unwrap());
+        // "/ok" has json3 captions; anything else is refused.
+        std::thread::spawn(move || {
+            for c in web.incoming() {
+                let mut c = c.unwrap();
+                let mut head = [0u8; 2048];
+                let n = c.read(&mut head).unwrap();
+                let ok = head[..n].starts_with(b"GET /ok?lang=en&fmt=json3 ");
+                let (status, body) = if ok {
+                    let cue = r#"{"tStartMs":0,"dDurationMs":900,"segs":[{"utf8":"hi"}]}"#;
+                    ("200 OK", format!(r#"{{"events":[{cue}]}}"#))
+                } else {
+                    ("404 Not Found", String::new())
+                };
+                let _ = write!(
+                    c,
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        // A player with WhWc3b3KhnY loaded; reports each sub-add and the
+        // text of its file at that moment.
+        let (tx, added) = std::sync::mpsc::channel::<(Vec<String>, Option<String>)>();
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        std::thread::spawn(move || {
+            for c in listener.incoming() {
+                let mut c = c.unwrap();
+                for line in BufReader::new(c.try_clone().unwrap()).lines() {
+                    let req = mpv::parse_json(&line.unwrap()).unwrap();
+                    let id = req.get("request_id").unwrap().as_f64().unwrap();
+                    let args: Vec<String> = (req.get("command").unwrap().as_arr().unwrap())
+                        .iter()
+                        .map(|a| a.as_str().unwrap_or("").to_string())
+                        .collect();
+                    if args[0] == "sub-add" {
+                        let text = std::fs::read_to_string(&args[1]).ok();
+                        tx.send((args, text)).unwrap();
+                    }
+                    let reply =
+                        format!(r#"{{"error":"success","data":"WhWc3b3KhnY","request_id":{id}}}"#);
+                    let _ = writeln!(c, "{reply}");
+                }
+            }
+        });
+        let track = |path: &str| stream::SubtitleTrack {
+            lang: "en".into(),
+            name: "English (auto)".into(),
+            url: format!("{base}/{path}?lang=en&fmt=vtt"),
+            auto: true,
+        };
+        let mut job = CaptionsJob {
+            generation: CAPTIONS_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1,
+            video_id: "WhWc3b3KhnY".into(),
+            user_agent: "UA".into(),
+            select: true,
+            tracks: vec![track("ok"), track("gone")],
+        };
+        add_auto_captions(&job, &socket);
+        let (args, text) = added.try_recv().unwrap();
+        assert_eq!(args[2..], ["select", "English (auto)", "en"]);
+        assert_eq!(
+            text.unwrap(),
+            "WEBVTT\n\n00:00:00.000 --> 00:00:00.900\nhi\n\n"
+        );
+        assert!(!Path::new(&args[1]).exists());
+        // No json3: YouTube's own VTT.
+        let (args, _) = added.try_recv().unwrap();
+        assert_eq!(args[1], format!("{base}/gone?lang=en&fmt=vtt"));
+        assert_eq!(args[2], "auto");
+        // Another video by now, or the same one loaded again: nothing is added.
+        job.video_id = "B4EPW7JUMTM".into();
+        add_auto_captions(&job, &socket);
+        job.video_id = "WhWc3b3KhnY".into();
+        job.generation -= 1;
+        add_auto_captions(&job, &socket);
+        assert!(added.try_recv().is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

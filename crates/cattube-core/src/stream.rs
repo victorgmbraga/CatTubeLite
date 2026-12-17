@@ -272,6 +272,82 @@ fn ensure_vtt_url(url: &str) -> String {
     }
 }
 
+/// The same caption track in YouTube's `json3` format (see [`captions_vtt`]).
+pub fn json3_url(url: &str) -> String {
+    let (base, query) = url.split_once('?').unwrap_or((url, ""));
+    let kept: String = query
+        .split('&')
+        .filter(|kv| !kv.is_empty() && !kv.starts_with("fmt="))
+        .map(|kv| format!("{kv}&"))
+        .collect();
+    format!("{base}?{kept}fmt=json3")
+}
+
+fn vtt_time(ms: u64) -> String {
+    format!(
+        "{:02}:{:02}:{:02}.{:03}",
+        ms / 3_600_000,
+        ms / 60_000 % 60,
+        ms / 1000 % 60,
+        ms % 1000
+    )
+}
+
+/// Automatic captions (`json3`) as WebVTT with one cue at a time. YouTube's
+/// own VTT rolls two positioned lines, and mpv can keep an older line in one
+/// row while the other changes. `None` without any text.
+pub fn captions_vtt(json3: &str) -> Option<String> {
+    let root = parse_json(json3)?;
+    let mut cues: Vec<(u64, u64, String)> = Vec::new();
+    for event in root.get("events").and_then(Json::as_arr)? {
+        let raw: String = event
+            .get("segs")
+            .and_then(Json::as_arr)
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(|s| s.get("utf8").and_then(Json::as_str))
+            .collect();
+        let line = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+        let (Some(start), Some(duration)) = (
+            event.get("tStartMs").and_then(Json::as_f64),
+            event.get("dDurationMs").and_then(Json::as_f64),
+        ) else {
+            continue;
+        };
+        if line.is_empty() || start < 0.0 || duration <= 0.0 {
+            continue;
+        }
+        let (start, end) = (start as u64, (start + duration) as u64);
+        match cues.last_mut() {
+            Some((at, until, text)) if *at == start => {
+                text.push(' ');
+                text.push_str(&line);
+                *until = (*until).max(end);
+            }
+            // Out of order: not a sequence this can show.
+            Some((at, ..)) if start < *at => {}
+            _ => cues.push((start, end, line)),
+        }
+    }
+    if cues.is_empty() {
+        return None;
+    }
+    let mut out = String::from("WEBVTT\n\n");
+    for (i, (start, end, text)) in cues.iter().enumerate() {
+        let end = cues.get(i + 1).map_or(*end, |next| next.0.min(*end));
+        let text = text
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        out.push_str(&format!(
+            "{} --> {}\n{text}\n\n",
+            vtt_time(*start),
+            vtt_time(end)
+        ));
+    }
+    Some(out)
+}
+
 fn parse_mime_codecs(mime: &str) -> (bool, bool, String, String) {
     let lower = mime.to_ascii_lowercase();
     let is_video = lower.starts_with("video/");
@@ -1276,6 +1352,33 @@ mod tests {
         .unwrap();
         assert!(picked.audio_url.is_none());
         assert!(picked.extra_audios.is_empty());
+    }
+
+    #[test]
+    fn automatic_captions_become_one_cue_at_a_time() {
+        let json = r#"{"wireMagic":"pb3","events":[
+            {"tStartMs":0,"dDurationMs":60000,"id":1,"wpWinPosId":1},
+            {"tStartMs":1200,"dDurationMs":4000,"segs":[{"utf8":"hello"},{"utf8":" world","tOffsetMs":300}]},
+            {"tStartMs":3000,"dDurationMs":2200,"aAppend":1,"segs":[{"utf8":"\n"}]},
+            {"tStartMs":3010,"dDurationMs":2000,"segs":[{"utf8":"a <b> & c"}]},
+            {"tStartMs":3010,"dDurationMs":3000,"segs":[{"utf8":"same time"}]},
+            {"tStartMs":100,"dDurationMs":50,"segs":[{"utf8":"late"}]},
+            {"tStartMs":3723004,"dDurationMs":1000,"segs":[{"utf8":"end"}]}
+        ]}"#;
+        assert_eq!(
+            captions_vtt(json).unwrap(),
+            "WEBVTT\n\n\
+             00:00:01.200 --> 00:00:03.010\nhello world\n\n\
+             00:00:03.010 --> 00:00:06.010\na &lt;b&gt; &amp; c same time\n\n\
+             01:02:03.004 --> 01:02:04.004\nend\n\n"
+        );
+        assert_eq!(captions_vtt(r#"{"events":[]}"#), None);
+        assert_eq!(captions_vtt("<html>"), None);
+        assert_eq!(
+            json3_url("https://y/api/timedtext?fmt=vtt&lang=en&kind=asr"),
+            "https://y/api/timedtext?lang=en&kind=asr&fmt=json3"
+        );
+        assert_eq!(json3_url("https://y/t"), "https://y/t?fmt=json3");
     }
 
     #[test]
